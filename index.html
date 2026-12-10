@@ -2631,83 +2631,7 @@
                 const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
                     escapeHtmlForResult(fileName) +
                     '</title><style>body{margin:0;background:#222;text-align:center;font-family:Arial,sans-serif}img{max-width:100%;height:auto;display:block;margin:auto}p{color:#fff;font-size:14px;padding:10px}</style></head><body>' +
-                    '<img src="' + dataUrl + '" alt="Result"><p>ઇમેજ પર લાંબું દબાવીને <b>Save image</b> અથવા <b>Copy image</b> પસંદ કરો.</p>
-<script id="nirmala-permanent-student-review">
-(function(){
-    const byId = id => document.getElementById(id);
-    function safeText(v){
-        return String(v ?? '').replace(/[&<>"']/g, ch => ({
-            '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-        }[ch]));
-    }
-    function activeKey(){
-        const params = new URLSearchParams(location.search);
-        return params.get('t') || params.get('test') || window.activeTestKey || '';
-    }
-    window.loadSavedStudentReviews = async function(){
-        const name = (byId('studentName')?.value || '').trim();
-        const key = activeKey();
-        const status = byId('savedReviewStatus');
-        const output = byId('savedReviewResults');
-        if(!name){
-            if(status) status.textContent = 'પહેલા ઉપર વિદ્યાર્થીનું પૂરું નામ લખો.';
-            byId('studentName')?.focus();
-            return;
-        }
-        if(!key || typeof database === 'undefined'){
-            if(status) status.textContent = 'ટેસ્ટની માહિતી અથવા ઇન્ટરનેટ કનેક્શન ઉપલબ્ધ નથી.';
-            return;
-        }
-        if(status) status.textContent = 'તમારી અગાઉની ટેસ્ટ શોધી રહ્યા છીએ...';
-        if(output) output.innerHTML = '';
-        try{
-            const snap = await database.ref('submissions').once('value');
-            const all = snap.val() || {};
-            const matches = Object.values(all).filter(s =>
-                String(s?.testKey || '') === String(key) &&
-                String(s?.studentName || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase()
-            ).sort((a,b) => Number(a.timestamp || 0) - Number(b.timestamp || 0));
-            if(!matches.length){
-                if(status) status.textContent = 'આ નામથી આ ટેસ્ટનું કોઈ સબમિટ કરેલું પરિણામ મળ્યું નથી. નામની જોડણી તપાસો.';
-                return;
-            }
-            if(status) status.textContent = `કુલ ${matches.length} પ્રયાસ મળ્યા. નીચે દરેક પ્રયાસની સમજૂતી ખોલી શકો છો.`;
-            matches.forEach((sub, index) => {
-                const wrap = document.createElement('section');
-                wrap.className = 'border border-indigo-200 rounded-xl bg-slate-50 p-3';
-                const score = Number(sub.correctCount ?? sub.score ?? 0);
-                const total = Number(sub.totalQuestions ?? sub.total ?? (Array.isArray(sub.questions) ? sub.questions.length : 0));
-                const pct = Number(sub.percentage ?? (total ? Math.round(score/total*100) : 0));
-                const date = sub.timestamp ? new Date(Number(sub.timestamp)).toLocaleString('gu-IN') : '';
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'w-full flex flex-wrap justify-between items-center gap-2 text-left font-bold text-indigo-800';
-                btn.innerHTML = `<span>📄 પ્રયાસ ${index+1} — ${safeText(score)} / ${safeText(total)} (${safeText(pct)}%)</span><span class="text-xs text-slate-500">${safeText(date)}　＋</span>`;
-                const body = document.createElement('div');
-                body.className = 'hidden mt-3';
-                btn.addEventListener('click', () => {
-                    const opening = body.classList.contains('hidden');
-                    body.classList.toggle('hidden', !opening);
-                    btn.lastElementChild.textContent = opening ? '🙈 છુપાવો　−' : `${date}　＋`;
-                });
-                wrap.appendChild(btn);
-                wrap.appendChild(body);
-                output.appendChild(wrap);
-                if(typeof window.renderLockedAttemptAnswerSheet === 'function'){
-                    window.renderLockedAttemptAnswerSheet(sub, body);
-                }else{
-                    body.innerHTML = '<p class="text-sm text-rose-600">ઉત્તરવહી દર્શાવવાનું ફંક્શન ઉપલબ્ધ નથી. પેજ રિફ્રેશ કરીને ફરી પ્રયાસ કરો.</p>';
-                }
-            });
-        }catch(err){
-            console.error('Saved review lookup failed:', err);
-            if(status) status.textContent = 'જૂની ટેસ્ટ મેળવવામાં સમસ્યા આવી. ઇન્ટરનેટ કનેક્શન તપાસીને ફરી પ્રયાસ કરો.';
-        }
-    };
-})();
-<\/script>
-
-</body></html>'; 
+                    '<img src="' + dataUrl + '" alt="Result"><p>ઇમેજ પર લાંબું દબાવીને <b>Save image</b> અથવા <b>Copy image</b> પસંદ કરો.</p></body></html>'; 
                 const w = window.open();
                 if (w) {
                     w.document.open();
@@ -3202,6 +3126,82 @@
             } finally { if (pdfLibraryReady) root.remove(); }
         }
     </script>
+
+<script id="nirmala-permanent-student-review">
+(function(){
+    const byId = id => document.getElementById(id);
+    function safeText(v){
+        return String(v ?? '').replace(/[&<>"']/g, ch => ({
+            '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+        }[ch]));
+    }
+    function activeKey(){
+        const params = new URLSearchParams(location.search);
+        return params.get('t') || params.get('test') || window.activeTestKey || '';
+    }
+    window.loadSavedStudentReviews = async function(){
+        const name = (byId('studentName')?.value || '').trim();
+        const key = activeKey();
+        const status = byId('savedReviewStatus');
+        const output = byId('savedReviewResults');
+        if(!name){
+            if(status) status.textContent = 'પહેલા ઉપર વિદ્યાર્થીનું પૂરું નામ લખો.';
+            byId('studentName')?.focus();
+            return;
+        }
+        if(!key || typeof database === 'undefined'){
+            if(status) status.textContent = 'ટેસ્ટની માહિતી અથવા ઇન્ટરનેટ કનેક્શન ઉપલબ્ધ નથી.';
+            return;
+        }
+        if(status) status.textContent = 'તમારી અગાઉની ટેસ્ટ શોધી રહ્યા છીએ...';
+        if(output) output.innerHTML = '';
+        try{
+            const snap = await database.ref('submissions').once('value');
+            const all = snap.val() || {};
+            const matches = Object.values(all).filter(s =>
+                String(s?.testKey || '') === String(key) &&
+                String(s?.studentName || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+            ).sort((a,b) => Number(a.timestamp || 0) - Number(b.timestamp || 0));
+            if(!matches.length){
+                if(status) status.textContent = 'આ નામથી આ ટેસ્ટનું કોઈ સબમિટ કરેલું પરિણામ મળ્યું નથી. નામની જોડણી તપાસો.';
+                return;
+            }
+            if(status) status.textContent = `કુલ ${matches.length} પ્રયાસ મળ્યા. નીચે દરેક પ્રયાસની સમજૂતી ખોલી શકો છો.`;
+            matches.forEach((sub, index) => {
+                const wrap = document.createElement('section');
+                wrap.className = 'border border-indigo-200 rounded-xl bg-slate-50 p-3';
+                const score = Number(sub.correctCount ?? sub.score ?? 0);
+                const total = Number(sub.totalQuestions ?? sub.total ?? (Array.isArray(sub.questions) ? sub.questions.length : 0));
+                const pct = Number(sub.percentage ?? (total ? Math.round(score/total*100) : 0));
+                const date = sub.timestamp ? new Date(Number(sub.timestamp)).toLocaleString('gu-IN') : '';
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'w-full flex flex-wrap justify-between items-center gap-2 text-left font-bold text-indigo-800';
+                btn.innerHTML = `<span>📄 પ્રયાસ ${index+1} — ${safeText(score)} / ${safeText(total)} (${safeText(pct)}%)</span><span class="text-xs text-slate-500">${safeText(date)}　＋</span>`;
+                const body = document.createElement('div');
+                body.className = 'hidden mt-3';
+                btn.addEventListener('click', () => {
+                    const opening = body.classList.contains('hidden');
+                    body.classList.toggle('hidden', !opening);
+                    btn.lastElementChild.textContent = opening ? '🙈 છુપાવો　−' : `${date}　＋`;
+                });
+                wrap.appendChild(btn);
+                wrap.appendChild(body);
+                output.appendChild(wrap);
+                if(typeof window.renderLockedAttemptAnswerSheet === 'function'){
+                    window.renderLockedAttemptAnswerSheet(sub, body);
+                }else{
+                    body.innerHTML = '<p class="text-sm text-rose-600">ઉત્તરવહી દર્શાવવાનું ફંક્શન ઉપલબ્ધ નથી. પેજ રિફ્રેશ કરીને ફરી પ્રયાસ કરો.</p>';
+                }
+            });
+        }catch(err){
+            console.error('Saved review lookup failed:', err);
+            if(status) status.textContent = 'જૂની ટેસ્ટ મેળવવામાં સમસ્યા આવી. ઇન્ટરનેટ કનેક્શન તપાસીને ફરી પ્રયાસ કરો.';
+        }
+    };
+})();
+</script>
+
 <style id="enhancedV2Styles">.ev2{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px;box-shadow:0 4px 14px rgba(15,23,42,.06)}.ev2stat{padding:10px;border-radius:12px;background:#eef2ff;border:1px solid #c7d2fe}.ev2stat b{font-size:21px;color:#3730a3}.ev2grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}@media(max-width:700px){.ev2grid{grid-template-columns:repeat(2,1fr)}}.ev2bar{height:8px;background:#e2e8f0;border-radius:9px;overflow:hidden}.ev2bar span{display:block;height:100%;background:#4f46e5}.ev2modal{position:fixed;inset:0;background:#0f172acc;z-index:100;display:flex;align-items:center;justify-content:center;padding:12px}.ev2modal>div{background:white;border-radius:18px;max-width:900px;width:100%;max-height:92vh;overflow:auto;padding:16px}.ev2table{width:100%;border-collapse:collapse;font-size:11px}.ev2table th,.ev2table td{border:1px solid #e2e8f0;padding:7px}.ev2table th{background:#eef2ff;color:#3730a3}</style>
 <script>
 (function(){

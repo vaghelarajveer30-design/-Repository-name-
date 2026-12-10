@@ -102,6 +102,26 @@
 .result-answer-row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid #e2e8f0;margin-top:8px;padding-top:8px;font-size:11px;font-weight:700;color:#475569}
 @media(max-width:600px){.result-q-text{font-size:13px}.result-options{grid-template-columns:1fr}.result-answer-row{font-size:10px}.result-review-card{padding:10px}}
 </style>
+
+<style id="nirmala-3d-logo-and-review">
+    .nirmala-3d-mark {
+        width:92px;height:92px;margin:0 auto 10px;border-radius:24px;
+        display:flex;align-items:center;justify-content:center;position:relative;
+        color:#fff;background:linear-gradient(145deg,#4338ca 0%,#1e1b4b 58%,#0f172a 100%);
+        border:3px solid #fbbf24;transform:perspective(500px) rotateX(7deg);
+        box-shadow:0 5px 0 #92400e,0 10px 0 #1e1b4b,0 16px 24px rgba(15,23,42,.35),
+                   inset 0 2px 8px rgba(255,255,255,.35);
+        text-shadow:0 2px 0 #92400e,0 4px 8px rgba(0,0,0,.55);
+    }
+    .nirmala-3d-mark i{font-size:43px;color:#fde68a;filter:drop-shadow(0 4px 2px #78350f)}
+    .nirmala-3d-mark:after{content:"";position:absolute;inset:6px;border:1px solid rgba(255,255,255,.45);border-radius:18px;pointer-events:none}
+    .nirmala-3d-name{font-weight:900;font-size:13px;line-height:1.25;letter-spacing:.4px;color:#fef3c7;
+        text-align:center;margin-top:7px;text-shadow:0 2px 0 #78350f,0 3px 5px #000}
+    .nirmala-3d-tag{font-size:8px;letter-spacing:2px;color:#fff;text-align:center;margin-top:2px}
+    #savedReviewResults .result-review-card{margin-bottom:10px}
+    @media(max-width:600px){.nirmala-3d-mark{width:82px;height:82px}.nirmala-3d-mark i{font-size:37px}}
+</style>
+
 </head>
 <body class="text-slate-800">
 
@@ -150,11 +170,15 @@
 
         <section id="studentRegScreen" class="max-w-md mx-auto bg-white p-6 rounded-2xl shadow-xl border border-slate-200 mt-4">
             <div class="text-center mb-4">
-                <div id="studentLogoContainer" class="w-16 h-16 rounded-2xl bg-indigo-100 flex items-center justify-center mx-auto mb-2 text-indigo-700 text-2xl shadow overflow-hidden border-2 border-indigo-300">
-                    <i class="fa-solid fa-user-pen" id="studentDefaultLogo"></i>
-                    <img id="studentCustomLogo" src="" class="hidden w-full h-full object-cover" alt="Student Logo">
+                <div id="studentLogoContainer" class="nirmala-3d-mark" aria-label="નિર્મળા નવોદય ક્લાસિસ 3D લોગો">
+                    <div>
+                        <i class="fa-solid fa-graduation-cap" id="studentDefaultLogo"></i>
+                        <div class="nirmala-3d-name">નિર્મળા નવોદય<br>ક્લાસિસ</div>
+                        <div class="nirmala-3d-tag">LEARN • GROW • SUCCEED</div>
+                    </div>
+                    <img id="studentCustomLogo" src="" class="hidden w-full h-full object-cover rounded-[20px]" alt="Student Logo">
                 </div>
-                <h2 class="text-xl font-bold text-slate-800">નિર્મળા નવોદય સ્ટડી ઝોન</h2>
+                <h2 class="text-xl font-bold text-slate-800">નિર્મળા નવોદય ક્લાસિસ</h2>
                 <p id="studentTestTitle" class="text-indigo-600 font-bold text-base mt-0.5">ઓનલાઇન કસોટી</p>
             </div>
 
@@ -214,6 +238,14 @@
                     ટેસ્ટ શરૂ કરો
                 </button>
             </form>
+
+            <div id="savedReviewAccess" class="mt-4 bg-white border-2 border-emerald-200 rounded-xl p-3">
+                <div class="font-bold text-emerald-800 text-sm mb-1">📚 અગાઉ આપેલી ટેસ્ટની સમજૂતી ફરી જુઓ</div>
+                <p class="text-xs text-slate-600 mb-2">ટેસ્ટ એક વખત સબમિટ કર્યા પછી આ જ ટેસ્ટની ઉત્તરવહી અને સમજૂતી ગમે ત્યારે, ગમે તેટલી વાર જોઈ શકો છો. તમારું પૂરું નામ લખીને બટન દબાવો.</p>
+                <button type="button" onclick="loadSavedStudentReviews()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-lg text-sm">જૂની ટેસ્ટની સમજૂતી જુઓ</button>
+                <div id="savedReviewStatus" class="text-xs mt-2 text-slate-600"></div>
+                <div id="savedReviewResults" class="mt-3 space-y-3"></div>
+            </div>
         </section>
 
         <section id="quizScreen" class="hidden">
@@ -2599,7 +2631,83 @@
                 const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
                     escapeHtmlForResult(fileName) +
                     '</title><style>body{margin:0;background:#222;text-align:center;font-family:Arial,sans-serif}img{max-width:100%;height:auto;display:block;margin:auto}p{color:#fff;font-size:14px;padding:10px}</style></head><body>' +
-                    '<img src="' + dataUrl + '" alt="Result"><p>ઇમેજ પર લાંબું દબાવીને <b>Save image</b> અથવા <b>Copy image</b> પસંદ કરો.</p></body></html>'; 
+                    '<img src="' + dataUrl + '" alt="Result"><p>ઇમેજ પર લાંબું દબાવીને <b>Save image</b> અથવા <b>Copy image</b> પસંદ કરો.</p>
+<script id="nirmala-permanent-student-review">
+(function(){
+    const byId = id => document.getElementById(id);
+    function safeText(v){
+        return String(v ?? '').replace(/[&<>"']/g, ch => ({
+            '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+        }[ch]));
+    }
+    function activeKey(){
+        const params = new URLSearchParams(location.search);
+        return params.get('t') || params.get('test') || window.activeTestKey || '';
+    }
+    window.loadSavedStudentReviews = async function(){
+        const name = (byId('studentName')?.value || '').trim();
+        const key = activeKey();
+        const status = byId('savedReviewStatus');
+        const output = byId('savedReviewResults');
+        if(!name){
+            if(status) status.textContent = 'પહેલા ઉપર વિદ્યાર્થીનું પૂરું નામ લખો.';
+            byId('studentName')?.focus();
+            return;
+        }
+        if(!key || typeof database === 'undefined'){
+            if(status) status.textContent = 'ટેસ્ટની માહિતી અથવા ઇન્ટરનેટ કનેક્શન ઉપલબ્ધ નથી.';
+            return;
+        }
+        if(status) status.textContent = 'તમારી અગાઉની ટેસ્ટ શોધી રહ્યા છીએ...';
+        if(output) output.innerHTML = '';
+        try{
+            const snap = await database.ref('submissions').once('value');
+            const all = snap.val() || {};
+            const matches = Object.values(all).filter(s =>
+                String(s?.testKey || '') === String(key) &&
+                String(s?.studentName || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+            ).sort((a,b) => Number(a.timestamp || 0) - Number(b.timestamp || 0));
+            if(!matches.length){
+                if(status) status.textContent = 'આ નામથી આ ટેસ્ટનું કોઈ સબમિટ કરેલું પરિણામ મળ્યું નથી. નામની જોડણી તપાસો.';
+                return;
+            }
+            if(status) status.textContent = `કુલ ${matches.length} પ્રયાસ મળ્યા. નીચે દરેક પ્રયાસની સમજૂતી ખોલી શકો છો.`;
+            matches.forEach((sub, index) => {
+                const wrap = document.createElement('section');
+                wrap.className = 'border border-indigo-200 rounded-xl bg-slate-50 p-3';
+                const score = Number(sub.correctCount ?? sub.score ?? 0);
+                const total = Number(sub.totalQuestions ?? sub.total ?? (Array.isArray(sub.questions) ? sub.questions.length : 0));
+                const pct = Number(sub.percentage ?? (total ? Math.round(score/total*100) : 0));
+                const date = sub.timestamp ? new Date(Number(sub.timestamp)).toLocaleString('gu-IN') : '';
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'w-full flex flex-wrap justify-between items-center gap-2 text-left font-bold text-indigo-800';
+                btn.innerHTML = `<span>📄 પ્રયાસ ${index+1} — ${safeText(score)} / ${safeText(total)} (${safeText(pct)}%)</span><span class="text-xs text-slate-500">${safeText(date)}　＋</span>`;
+                const body = document.createElement('div');
+                body.className = 'hidden mt-3';
+                btn.addEventListener('click', () => {
+                    const opening = body.classList.contains('hidden');
+                    body.classList.toggle('hidden', !opening);
+                    btn.lastElementChild.textContent = opening ? '🙈 છુપાવો　−' : `${date}　＋`;
+                });
+                wrap.appendChild(btn);
+                wrap.appendChild(body);
+                output.appendChild(wrap);
+                if(typeof window.renderLockedAttemptAnswerSheet === 'function'){
+                    window.renderLockedAttemptAnswerSheet(sub, body);
+                }else{
+                    body.innerHTML = '<p class="text-sm text-rose-600">ઉત્તરવહી દર્શાવવાનું ફંક્શન ઉપલબ્ધ નથી. પેજ રિફ્રેશ કરીને ફરી પ્રયાસ કરો.</p>';
+                }
+            });
+        }catch(err){
+            console.error('Saved review lookup failed:', err);
+            if(status) status.textContent = 'જૂની ટેસ્ટ મેળવવામાં સમસ્યા આવી. ઇન્ટરનેટ કનેક્શન તપાસીને ફરી પ્રયાસ કરો.';
+        }
+    };
+})();
+<\/script>
+
+</body></html>'; 
                 const w = window.open();
                 if (w) {
                     w.document.open();

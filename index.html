@@ -178,12 +178,12 @@
             </div>
 
             <div id="studentAttemptNotice" class="mb-4 bg-indigo-50 border border-indigo-200 rounded-lg p-2 text-xs text-indigo-800 text-center font-bold">
-                <i class="fa-solid fa-mobile-screen-button"></i> નોંધ: દરેક વિદ્યાર્થી આ મોબાઈલમાંથી મહત્તમ ૨ વખત ટેસ્ટ આપી શકે છે. (આ વિદ્યાર્થીના પ્રયાસ: <span id="dispDeviceAttempts" class="text-rose-600">0</span>/2)
+                <i class="fa-solid fa-mobile-screen-button"></i> નોંધ: દરેક વિદ્યાર્થી આ ટેસ્ટ માત્ર એક જ વાર સબમિટ કરી શકશે. (સબમિશન: <span id="dispDeviceAttempts" class="text-rose-600">0</span>/1)
             </div>
 
             <div id="maxAttemptsReachedBox" class="hidden bg-rose-50 border border-rose-300 p-4 rounded-xl text-center space-y-2 mb-4">
                 <i class="fa-solid fa-circle-exclamation text-rose-600 text-3xl"></i>
-                <h3 class="font-bold text-rose-800 text-sm">તમે આ લિંક પરથી ૨ વખત ટેસ્ટ આપી દીધી છે!</h3>
+                <h3 class="font-bold text-rose-800 text-sm">તમે આ ટેસ્ટ એક વખત સબમિટ કરી દીધી છે!</h3>
                 <p class="text-xs text-slate-600">તમારા છેલ્લા પ્રયાસનું પરિણામ:</p>
                 <div class="bg-white p-2.5 rounded-lg border text-indigo-900 font-bold text-sm" id="lastAttemptScoreText">
                     -
@@ -3660,6 +3660,18 @@ function normalizeAnswerForGrading(value, question){
         return list;
     }
 
+    // Server-side one-submission lock: shared across phones and browsers.
+    function studentIdentityHash(name, std){
+        const raw=String(name||'').trim().toLocaleLowerCase().replace(/\s+/g,' ')+'|'+String(std||'').trim();
+        let h=2166136261;
+        for(let i=0;i<raw.length;i++){ h^=raw.charCodeAt(i); h=Math.imul(h,16777619); }
+        return (h>>>0).toString(36);
+    }
+    function studentLockRef(testKey,name,std){
+        const safeTest=String(testKey||'').replace(/[.#$\/\[\]]/g,'_');
+        return database.ref('studentAttemptLocks/'+safeTest+'/'+studentIdentityHash(name,std));
+    }
+
     function clearStudentResume(name, testKey){
         try { localStorage.removeItem(resumeKey(name,testKey)); } catch(e) {}
         // Also remove the legacy resume key used by the previous build.
@@ -3729,12 +3741,25 @@ function normalizeAnswerForGrading(value, question){
         if(m.startAt && now<m.startAt){ alert('ટેસ્ટ હજુ શરૂ થઈ નથી.'); return false; }
         if(m.endAt && now>m.endAt){ alert('ટેસ્ટનો સમયગાળો પૂર્ણ થયો છે.'); return false; }
 
-        // Maximum two attempts per phone and test; settings cannot raise this limit.
-        const max=2;
-        const attempts=getDeviceAttempts(k);
-        if(attempts.length>=max){
-            updateRegistrationFixed();
-            alert('આ મોબાઇલમાંથી આ ટેસ્ટ બે વખત અપાઈ ગઈ છે. હવે નવી ટેસ્ટ આપી શકાશે નહીં. નીચે માર્ક્સ અને સમજૂતી સાથેની ઉત્તરવહી જુઓ.');
+        // One attempt per student + class + test, checked in Firebase (not only this phone).
+        try{
+            const lockSnap=await studentLockRef(k,name,std).once('value');
+            let alreadySubmitted=lockSnap.exists();
+            if(!alreadySubmitted){
+                const legacySnap=await database.ref('submissions').orderByChild('testKey').equalTo(k).once('value');
+                legacySnap.forEach(child=>{
+                    const v=child.val()||{};
+                    if(String(v.studentName||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase() && String(v.std||'')===String(std)) alreadySubmitted=true;
+                });
+            }
+            if(alreadySubmitted){
+                updateRegistrationFixed();
+                alert('આ વિદ્યાર્થી આ ટેસ્ટ એક વખત સબમિટ કરી ચૂક્યો છે. ફરી ટેસ્ટ આપી શકાશે નહીં. નીચે “મારી ઉત્તરવહી જુઓ” માં પરિણામ જોઈ શકો છો.');
+                return false;
+            }
+        }catch(err){
+            console.error('Student attempt lock check failed:',err);
+            alert('ઇન્ટરનેટ કનેક્શન ચકાસી ફરી પ્રયાસ કરો. ટેસ્ટ શરૂ કરતાં પહેલાં વિદ્યાર્થીની અગાઉની સબમિશન ચકાસવી જરૂરી છે.');
             return false;
         }
 
@@ -3794,9 +3819,10 @@ function normalizeAnswerForGrading(value, question){
         if(typeof window.updateNav==='function') window.updateNav();
     }
 
-    function submitFixed(){
+    let fixedSubmissionInProgress=false;
+    async function submitFixed(){
         const d=currentStudentQuizData;
-        if(!d) return;
+        if(!d || fixedSubmissionInProgress) return;
         const questions=fixedQuestions(d.questions);
         const answers=Object.assign({},d.answers||{});
         const unanswered=[];
@@ -3814,6 +3840,7 @@ function normalizeAnswerForGrading(value, question){
             alert('સમય પૂર્ણ થયો હોવાથી ટેસ્ટ સબમિટ કરવામાં આવી છે. બાકી પ્રશ્નો: '+unanswered.map(i=>i+1).join(', ')+'.');
         }
         if(studentTimerInterval) clearInterval(studentTimerInterval);
+        fixedSubmissionInProgress=true;
 
         let correct=0;
         questions.forEach((q,i)=>{
@@ -3839,10 +3866,39 @@ function normalizeAnswerForGrading(value, question){
             grade:typeof window.EV2?.grade==='function'?window.EV2.grade(percentage):''
         };
 
-        // Firebase gets EVERY student's submission independently.
-        if (typeof window.saveSubmissionWithOfflineQueue==='function') window.saveSubmissionWithOfflineQueue(submissionObj); else database.ref('submissions').push(submissionObj).catch(e=>console.error('Submission save error:',e));
+        // Atomic Firebase transaction prevents double taps / multiple tabs / other phones
+        // from creating more than one submission for the same student and test.
+        let lockResult;
+        try{
+            lockResult=await studentLockRef(d.testKey,d.studentName,d.std).transaction(current=>{
+                if(current!==null) return;
+                return Object.assign({},submissionObj,{lockedAt:Date.now()});
+            });
+        }catch(err){
+            console.error('Submission lock transaction failed:',err);
+            fixedSubmissionInProgress=false;
+            alert('ટેસ્ટ સબમિટ થઈ નથી. ઇન્ટરનેટ કનેક્શન ચકાસો અને ફરી પ્રયાસ કરો. તમારી પસંદગી હજી આ સ્ક્રીન પર છે.');
+            return;
+        }
+        if(!lockResult.committed){
+            fixedSubmissionInProgress=false;
+            currentStudentQuizData=null;
+            if(studentTimerInterval){clearInterval(studentTimerInterval);studentTimerInterval=null;}
+            alert('આ વિદ્યાર્થીની ટેસ્ટ અગાઉથી સબમિટ થઈ ગઈ છે. ફરી સબમિટ કરી શકાશે નહીં. તમારી ઉત્તરવહી જોવા માટે નામ અને ધોરણ દાખલ કરો.');
+            document.getElementById('quizScreen')?.classList.add('hidden');
+            document.getElementById('quizHeaderTimerBox')?.classList.add('hidden');
+            document.getElementById('studentRegScreen')?.classList.remove('hidden');
+            updateRegistrationFixed();
+            return;
+        }
+        try{
+            await database.ref('submissions').push(submissionObj);
+        }catch(err){
+            // The authoritative locked record remains saved and can be read back by the student.
+            console.error('Submission index write failed; locked copy is retained:',err);
+        }
 
-        // Save student history and this phone's attempt count for the selected test.
+        // Save student history locally for quick display; Firebase is the durable source.
         const attemptRecord={
             score:correct,total:total,percentage:percentage,date:new Date().toISOString(),
             studentName:d.studentName,std:d.std,testTitle:submissionObj.testTitle,
@@ -3859,6 +3915,8 @@ function normalizeAnswerForGrading(value, question){
         lastResultSubmission=submissionObj;
         if(typeof window.showResultsScreen==='function') window.showResultsScreen(submissionObj);
         else alert(`ટેસ્ટ પૂર્ણ. ગુણ: ${correct}/${total}`);
+        currentStudentQuizData=null;
+        fixedSubmissionInProgress=false;
     }
 
     function confirmFixed(){
@@ -3923,10 +3981,9 @@ function normalizeAnswerForGrading(value, question){
             });
         }
 
-        // Device limit remains local to this phone; answer-sheet history is also fetched from Firebase.
+        // Student attempt count is determined from Firebase submissions, not device-local storage.
         const deviceAttempts=getDeviceAttempts(k);
-        const max=2;
-        set('dispDeviceAttempts',Math.min(deviceAttempts.length,max));
+        set('dispDeviceAttempts',deviceAttempts.length?1:0);
         const name=(document.getElementById('studentName')?.value||'').trim();
         const lookupSeq=++registrationLookupSeq;
         let shownAttempts=[];
@@ -3940,6 +3997,7 @@ function normalizeAnswerForGrading(value, question){
                 snap.forEach(child=>{
                     const v=child.val()||{};
                     if(String(v.studentName||'').trim().toLocaleLowerCase()!==name.toLocaleLowerCase()) return;
+                    if(String(v.std||'')!==String(document.getElementById('studentStd')?.value||'')) return;
                     const questions=Array.isArray(v.questions)?v.questions:[];
                     const answers=v.answers||{};
                     const total=Number(v.totalQuestions||questions.length||0);
@@ -3962,6 +4020,16 @@ function normalizeAnswerForGrading(value, question){
             }catch(e){
                 console.warn('Cloud answer-sheet lookup failed; showing saved device history only.',e);
             }
+            try{
+                const lockSnap=await studentLockRef(k,name,document.getElementById('studentStd')?.value||'').once('value');
+                if(lookupSeq!==registrationLookupSeq) return;
+                const locked=lockSnap.val();
+                if(locked && Array.isArray(locked.questions)){
+                    const lockedAttempt={score:Number(locked.correctCount||0),total:Number(locked.totalQuestions||locked.questions.length),percentage:Number(locked.percentage||0),date:locked.timestamp?new Date(locked.timestamp).toISOString():'',timestamp:Number(locked.timestamp||0),studentName:locked.studentName||name,std:locked.std||'',testTitle:locked.testTitle||m.title||'ટેસ્ટ',answers:locked.answers||{},questions:locked.questions,course:locked.course||'',subject:locked.subject||'',testKey:k};
+                    const exists=shownAttempts.some(a=>String(a.timestamp||'')===String(lockedAttempt.timestamp));
+                    if(!exists) shownAttempts.push(lockedAttempt);
+                }
+            }catch(e){console.warn('Locked answer-sheet read failed:',e)}
         }
         if(lookupSeq!==registrationLookupSeq) return;
 
@@ -3996,7 +4064,7 @@ function normalizeAnswerForGrading(value, question){
             if(sheet){sheet.innerHTML='';sheet.classList.add('hidden');}
             if(toggleBtn) toggleBtn.classList.add('hidden');
         }
-        if(deviceAttempts.length>=max) form?.classList.add('hidden');
+        if(shownAttempts.length>=1) form?.classList.add('hidden');
         else form?.classList.remove('hidden');
     }
 

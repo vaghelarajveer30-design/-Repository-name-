@@ -840,11 +840,28 @@
         let lastResultSubmission = null;
         let adminResultSubmission = null;
         let adminPasscode = "10101991"; // Default Password
+        let quizStarting = false;
+        let quizSubmitting = false;
+
+        // અગાઉથી ડાઉનલોડ થયેલી ટેસ્ટ તરત ખોલવા માટે લોકલ કેશ.
+        const TEST_CACHE_KEY = 'nirmala_student_tests_cache_v1';
+        function loadStudentTestsFromCache() {
+            try {
+                const cached = localStorage.getItem(TEST_CACHE_KEY);
+                if (cached) currentTests = JSON.parse(cached) || {};
+            } catch (e) { console.warn('Test cache read failed:', e); }
+        }
+        function saveStudentTestsToCache(tests) {
+            try { localStorage.setItem(TEST_CACHE_KEY, JSON.stringify(tests || {})); }
+            catch (e) { console.warn('Test cache save failed:', e); }
+        }
 
         window.addEventListener('DOMContentLoaded', () => {
-            initMode2QuestionsInput();
-            setupFirebaseListeners();
+            loadStudentTestsFromCache();
             checkUrlParameters();
+            initMode2QuestionsInput();
+            updateStudentRegistrationCard();
+            setupFirebaseListeners();
             onFilterCourseChange();
             filterTestBoxes('none');
         });
@@ -867,6 +884,7 @@
                 } else {
                     currentTests = {};
                 }
+                saveStudentTestsToCache(currentTests);
                 updateAdminTestDropdown();
                 renderTestBoxes();
                 updateStudentRegistrationCard();
@@ -2304,25 +2322,39 @@
         }
 
         function startStudentQuiz(event) {
-            event.preventDefault();
+            if (event) event.preventDefault();
+            if (quizStarting) return;
+
             const name = document.getElementById('studentName').value.trim();
             const std = document.getElementById('studentStd').value;
-
-            if (!name) return;
+            if (!name) {
+                document.getElementById('studentName').focus();
+                return;
+            }
 
             const urlParams = new URLSearchParams(window.location.search);
-            let testKeyToLoad = urlParams.get('t') || urlParams.get('test') || activeTestKey;
+            const testKeyToLoad = urlParams.get('t') || urlParams.get('test') || activeTestKey;
             const test = currentTests[testKeyToLoad];
 
+            // કેશમાં ટેસ્ટ હોય તો કોઈ Firebase request/responseની રાહ જોયા વગર તરત શરૂ.
             if (!test || !test.questions) {
-                alert("આ ટેસ્ટમાં હજુ સુધી કોઈ પ્રશ્નો ઉમેરેલા નથી!");
+                alert(navigator.onLine
+                    ? "ટેસ્ટ હજી આ મોબાઇલમાં લોડ થઈ નથી. ઇન્ટરનેટ ચાલુ રાખીને પેજ એકવાર ખોલો, પછી ટેસ્ટ તરત ખુલશે."
+                    : "આ ટેસ્ટ આ મોબાઇલમાં અગાઉ લોડ થયેલી નથી. પ્રથમ વખત ટેસ્ટ ડાઉનલોડ કરવા ઇન્ટરનેટ જરૂરી છે.");
                 return;
             }
 
             const questions = Array.isArray(test.questions) ? test.questions : Object.values(test.questions);
-            if (questions.length === 0) {
+            if (!questions.length) {
                 alert("આ ટેસ્ટમાં હજુ સુધી કોઈ પ્રશ્નો ઉમેરેલા નથી!");
                 return;
+            }
+
+            quizStarting = true;
+            const startBtn = document.getElementById('startQuizBtn');
+            if (startBtn) {
+                startBtn.disabled = true;
+                startBtn.textContent = 'ટેસ્ટ શરૂ થઈ રહી છે...';
             }
 
             currentStudentQuizData = {
@@ -2337,11 +2369,11 @@
             document.getElementById('studentRegScreen').classList.add('hidden');
             document.getElementById('quizScreen').classList.remove('hidden');
             document.getElementById('quizHeaderTimerBox').classList.remove('hidden');
-
             document.getElementById('quizTitleDisplay').textContent = test.meta?.title || 'ઓનલાઇન ટેસ્ટ';
 
             renderStudentQuizQuestions();
             startStudentTimer((test.meta?.timeLimit || 60) * 60);
+            quizStarting = false;
         }
 
         function startStudentTimer(duration) {
@@ -2417,13 +2449,14 @@
             if (selBtn) selBtn.className = "p-3 rounded-xl border text-left font-medium transition flex items-center gap-2 selected-ans";
         }
 
+        // એક જ ક્લિકમાં સીધું સબમિટ — વધારાનું confirm popup નહીં.
         function confirmSubmitQuiz() {
-            if (confirm("શું તમે ખરેખર ટેસ્ટ સબમિટ કરવા માગો છો?")) {
-                submitStudentQuiz();
-            }
+            submitStudentQuiz();
         }
 
         function submitStudentQuiz() {
+            if (!currentStudentQuizData || quizSubmitting) return;
+            quizSubmitting = true;
             if (studentTimerInterval) clearInterval(studentTimerInterval);
 
             const questions = currentStudentQuizData.questions;
@@ -2453,7 +2486,16 @@
                 subject: currentStudentQuizData.meta?.subject || ''
             };
 
-            database.ref('submissions').push(submissionObj);
+            // પરિણામ તરત બતાવો; નેટ ધીમું/બંધ હોય તો સબમિશન લોકલ કતારમાં રાખી પછી મોકલો.
+            try {
+                const pending = JSON.parse(localStorage.getItem('nirmala_pending_submissions_v1') || '[]');
+                pending.push(submissionObj);
+                localStorage.setItem('nirmala_pending_submissions_v1', JSON.stringify(pending));
+                flushPendingQuizSubmissions();
+            } catch (e) {
+                console.warn('Could not queue submission locally:', e);
+                try { database.ref('submissions').push(submissionObj); } catch (_) {}
+            }
 
             // Local storage attempts limit save
             const localAttempts = JSON.parse(localStorage.getItem(`attempts_${currentStudentQuizData.testKey}`) || '[]');
@@ -2462,6 +2504,29 @@
 
             showResultsScreen(submissionObj);
         }
+
+        function flushPendingQuizSubmissions() {
+            if (!navigator.onLine) return;
+            let pending = [];
+            try { pending = JSON.parse(localStorage.getItem('nirmala_pending_submissions_v1') || '[]'); }
+            catch (e) { return; }
+            if (!pending.length) return;
+
+            const item = pending[0];
+            database.ref('submissions').push(item)
+                .then(() => {
+                    let latest = [];
+                    try { latest = JSON.parse(localStorage.getItem('nirmala_pending_submissions_v1') || '[]'); }
+                    catch (e) {}
+                    const index = latest.findIndex(x => x.timestamp === item.timestamp &&
+                        x.testKey === item.testKey && x.studentName === item.studentName);
+                    if (index >= 0) latest.splice(index, 1);
+                    localStorage.setItem('nirmala_pending_submissions_v1', JSON.stringify(latest));
+                    if (latest.length) flushPendingQuizSubmissions();
+                })
+                .catch(err => console.warn('Submission will sync when internet returns:', err));
+        }
+        window.addEventListener('online', flushPendingQuizSubmissions);
 
         function showResultsScreen(sub) {
             lastResultSubmission = sub;
@@ -3750,25 +3815,12 @@ function normalizeAnswerForGrading(value, question){
     }
 
     // Start/restart quiz: questions and A/B/C/D options always use the exact Firebase order.
-    async function startFixed(ev){
+    function startFixed(ev){
         if (ev) ev.preventDefault();
 
         const btn=document.getElementById('startQuizBtn');
         const originalBtnText=btn?.textContent || 'ટેસ્ટ શરૂ કરો';
         if(btn?.disabled) return false;
-
-        const setLoading=(on,message)=>{
-            if(btn){
-                btn.disabled=!!on;
-                btn.textContent=on ? (message||'ટેસ્ટ લોડ થઈ રહી છે...') : originalBtnText;
-                btn.classList.toggle('opacity-60',!!on);
-                btn.classList.toggle('cursor-not-allowed',!!on);
-            }
-        };
-        const withTimeout=(promise,label,ms=20000)=>Promise.race([
-            promise,
-            new Promise((_,reject)=>setTimeout(()=>reject(new Error(label+' માટે સમય મર્યાદા પૂરી થઈ.')),ms))
-        ]);
 
         const nameEl=document.getElementById('studentName');
         const stdEl=document.getElementById('studentStd');
@@ -3782,35 +3834,11 @@ function normalizeAnswerForGrading(value, question){
             alert('આ ટેસ્ટની લિંક અધૂરી છે. શિક્ષક પાસેથી નવી ટેસ્ટ લિંક મેળવો.');
             return false;
         }
-        if(typeof database==='undefined' || !database || typeof database.ref!=='function'){
-            alert('Firebase સાથે જોડાણ થયું નથી. ઇન્ટરનેટ તપાસી પેજ ફરી ખોલો.');
-            return false;
-        }
-
-        setLoading(true,'ટેસ્ટ તપાસી રહ્યા છીએ...');
         try{
-            let test=currentTests?.[k];
-
-            // Wait for the exact test if the shared link opens before Firebase finishes loading.
-            if(!test){
-                try{
-                    const snap=await withTimeout(database.ref(`tests/${k}`).once('value'),'ટેસ્ટ લોડ');
-                    test=snap.val();
-                    if(test) currentTests[k]=test;
-                }catch(e){
-                    console.error('Student test load error:',e);
-                    const detail=String(e?.message||e);
-                    if(/PERMISSION_DENIED|permission_denied|denied/i.test(detail)){
-                        alert('ટેસ્ટ લોડ કરવાની પરવાનગી મળતી નથી. શિક્ષકે Firebase Database Rules ચકાસવા પડશે.');
-                    }else{
-                        alert('ટેસ્ટ લોડ થઈ નથી. ઇન્ટરનેટ કનેક્શન અથવા Firebase સર્વર ધીમું/બંધ હોઈ શકે છે. ફરી પ્રયાસ કરો.');
-                    }
-                    return false;
-                }
-            }
-
+            // ટેસ્ટ પહેલેથી કેશમાં હોય તો Firebaseની રાહ જોયા વગર તરત શરૂ કરો.
+            const test=currentTests?.[k];
             if(!test || !test.questions){
-                alert('આ ટેસ્ટ Firebaseમાં મળી નથી અથવા તેમાં પ્રશ્નો સેવ નથી. શિક્ષકને ટેસ્ટ ફરી સેવ કરવા કહો.');
+                alert('આ ટેસ્ટ આ મોબાઇલમાં હજી લોડ/કેશ થયેલી નથી. પ્રથમ વખત ટેસ્ટ ખોલવા ઇન્ટરનેટ ચાલુ રાખીને પેજ એકવાર લોડ કરો.');
                 return false;
             }
 
@@ -3820,44 +3848,8 @@ function normalizeAnswerForGrading(value, question){
             if(m.startAt && now<m.startAt){ alert('ટેસ્ટ હજુ શરૂ થઈ નથી. નક્કી કરેલા સમય પછી પ્રયાસ કરો.'); return false; }
             if(m.endAt && now>m.endAt){ alert('ટેસ્ટનો સમયગાળો પૂર્ણ થયો છે.'); return false; }
 
-            // Keep the one-submission protection. If Firebase cannot verify the lock,
-            // do not start the test and risk allowing a duplicate submission.
-            setLoading(true,'પહેલાની સબમિશન તપાસી રહ્યા છીએ...');
-            try{
-                const lockSnap=await withTimeout(studentLockRef(k,name,std).once('value'),'વિદ્યાર્થીની સબમિશન તપાસ');
-                let alreadySubmitted=lockSnap.exists();
+            // અગાઉની સબમિશન તપાસ માટે Firebaseની રાહ નહીં જોવાય; ટેસ્ટ તરત શરૂ થશે.
 
-                if(!alreadySubmitted){
-                    const legacySnap=await withTimeout(
-                        database.ref('submissions').orderByChild('testKey').equalTo(k).once('value'),
-                        'જૂની સબમિશન તપાસ'
-                    );
-                    legacySnap.forEach(child=>{
-                        const v=child.val()||{};
-                        if(String(v.studentName||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase()
-                            && String(v.std||'')===String(std)) alreadySubmitted=true;
-                    });
-                }
-
-                if(alreadySubmitted){
-                    updateRegistrationFixed();
-                    alert('આ વિદ્યાર્થી આ ટેસ્ટ એક વખત સબમિટ કરી ચૂક્યો છે. ફરી ટેસ્ટ આપી શકાશે નહીં. નીચે “મારી ઉત્તરવહી જુઓ” માં પરિણામ જોઈ શકો છો.');
-                    return false;
-                }
-            }catch(err){
-                console.error('Student attempt lock check failed:',err);
-                const detail=String(err?.message||err);
-                if(/PERMISSION_DENIED|permission_denied|denied/i.test(detail)){
-                    alert('વિદ્યાર્થીની અગાઉની સબમિશન ચકાસી શકાતી નથી. Firebase Database Rulesમાં studentAttemptLocks અને submissions વાંચવાની પરવાનગી તથા submissions માટે testKey index ચકાસવો જરૂરી છે. સુરક્ષા માટે ટેસ્ટ શરૂ કરાઈ નથી.');
-                }else if(/index|orderByChild/i.test(detail)){
-                    alert('Firebaseમાં submissions માટે testKey નો index ઉપલબ્ધ નથી. શિક્ષકે Database Rulesમાં .indexOn: ["testKey"] ઉમેરવો પડશે.');
-                }else{
-                    alert('વિદ્યાર્થીની અગાઉની સબમિશન તપાસવામાં સમય લાગ્યો અથવા કનેક્શન તૂટ્યું. ઇન્ટરનેટ તપાસીને ફરી પ્રયાસ કરો.');
-                }
-                return false;
-            }
-
-            setLoading(true,'પ્રશ્નો તૈયાર કરી રહ્યા છીએ...');
             let qs=fixedQuestions(test.questions);
             if(!qs.length){ alert('આ ટેસ્ટમાં પ્રશ્નો નથી.'); return false; }
 
@@ -3902,8 +3894,6 @@ function normalizeAnswerForGrading(value, question){
             document.getElementById('quizScreen')?.classList.add('hidden');
             alert('ટેસ્ટ શરૂ કરવામાં તકલીફ આવી. પેજ ફરી લોડ કરીને પ્રયાસ કરો. જો સમસ્યા રહે તો શિક્ષકને જાણ કરો.');
             return false;
-        }finally{
-            setLoading(false);
         }
     }
 

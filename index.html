@@ -3115,12 +3115,53 @@ let locking=false;function submit(){if(locking||!currentStudentQuizData)return;l
 window.startStudentQuiz=start;window.selectStudentAnswer=answer;window.submitStudentQuiz=submit;
 let oldTimer=window.startStudentTimer;window.startStudentTimer=function(d){studentTimeLeft=d;updateTimerDisplay();if(studentTimerInterval)clearInterval(studentTimerInterval);studentTimerInterval=setInterval(()=>{studentTimeLeft--;updateTimerDisplay();save();if(studentTimeLeft===600)alert('⏰ 10 મિનિટ બાકી.');if(studentTimeLeft===300)alert('⏰ 5 મિનિટ બાકી.');if(studentTimeLeft<=0){clearInterval(studentTimerInterval);alert('સમય પૂર્ણ. ટેસ્ટ સબમિટ થઈ રહી છે.');submit()}},1000)};
 let oldRender=window.renderTestBoxes;window.renderTestBoxes=function(){try{oldRender&&oldRender()}catch(e){}dash();stats()};let oldLoad=window.loadAdminTestData;window.loadAdminTestData=function(){let r=oldLoad?.apply(this,arguments);setTimeout(stats,100);return r};function renderLockedAttemptAnswerSheet(sub,targetBox){
- const box=targetBox||document.getElementById('lockedAttemptAnswerSheet'); if(!box)return;
- if(!sub||!Array.isArray(sub.questions)){box.innerHTML='<div class="text-xs text-slate-500 mt-2">આ પ્રયાસની ઉત્તરવહી આ ઉપકરણમાં ઉપલબ્ધ નથી.</div>';return;}
- let out='<div class="border-t pt-3 mt-3"><div class="font-bold text-indigo-700 text-sm mb-2">📄 ઉત્તરવહી (જવાબ સાથે)</div>';
- sub.questions.forEach((q,i)=>{
-   const ua=sub.answers?sub.answers[i]:''; const ok=normalizeAnswerForGrading(ua,q)===normalizeAnswerForGrading(q.answer,q); const opts=q.options||['A','B','C','D'];
-   out+=`<div class="result-review-card ${ok?'result-correct':'result-wrong'}">${q.passage?`<div class="mb-2 p-2 rounded bg-slate-50 text-xs text-slate-700"><b>ફકરો:</b> ${formatFractions(q.passage)}</div>`:''}${q.image?`<div class="mb-2"><img src="${q.image}" alt="પ્રશ્નની આકૃતિ" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:8px"></div>`:''}<div class="result-q-head"><div class="result-q-number">${i+1}</div><div class="result-q-text">${formatFractions(q.question||'')}</div><div class="${ok?'result-ok':'result-bad'}">${ok?'✓ સાચો જવાબ':'✕ ખોટો જવાબ'}</div></div><div class="result-options"><div>(A) ${formatFractions(opts[0]||'')}</div><div>(B) ${formatFractions(opts[1]||'')}</div><div>(C) ${formatFractions(opts[2]||'')}</div><div>(D) ${formatFractions(opts[3]||'')}</div></div><div class="result-answer-row"><span>તમારો જવાબ: <b class="${ok?'text-emerald-600':'text-rose-600'}">${ua||'આપેલ નથી'}</b></span><span>સાચો જવાબ: <b class="text-emerald-700">${q.answer||'-'}</b></span></div>${q.explanation?`<div class="mt-3 p-3 rounded-lg bg-blue-50 border border-blue-200"><b class="text-blue-800">સમજૂતી:</b><div class="mt-1 text-slate-700" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7">${formatExplanationForDisplay(String(q.explanation))}</div></div>`:getAutoMathExplanationHtml(q,ua,q.answer)}</div>`;
+ const box=targetBox||document.getElementById('lockedAttemptAnswerSheet');
+ if(!box)return;
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const norm=v=>{
+   let s=String(v??'').trim().toUpperCase();
+   if(/^[1-4]$/.test(s))s='ABCD'[Number(s)-1];
+   return s;
+ };
+ const fmt=v=>esc(v).replace(/\\n/g,'<br>');
+ let questions=Array.isArray(sub?.questions)?sub.questions:
+   (sub?.questions&&typeof sub.questions==='object'?Object.values(sub.questions):[]);
+ const answers=sub?.answers||{};
+ if(!sub || !questions.length){
+   box.innerHTML='<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">આ સબમિશનમાં પ્રશ્નોની વિગતો મળી નથી. જો આ જૂની ટેસ્ટ છે અને તે સમયે માત્ર ગુણ સેવ થયા હતા, તો જૂની ઉત્તરવહી પાછી મેળવી શકાતી નથી.</div>';
+   return;
+ }
+ let out='<div class="border-t pt-3 mt-3"><div class="font-bold text-indigo-700 text-base mb-3">📄 સંપૂર્ણ ઉત્તરવહી</div>';
+ questions.forEach((q,i)=>{
+   q=q||{};
+   const ua=answers[i]??answers[String(i)]??'';
+   const correct=norm(q.answer);
+   const user=norm(ua);
+   const ok=!!user && user===correct;
+   const opts=Array.isArray(q.options)?q.options:
+      (q.options&&typeof q.options==='object'?Object.values(q.options):['A','B','C','D']);
+   const explanation=String(q.explanation??q.solution??q.explain??'').trim();
+   const qtext=q.question??q.text??q.q??'પ્રશ્નનું લખાણ ઉપલબ્ધ નથી';
+   const answerIndex='ABCD'.indexOf(correct);
+   const correctText=answerIndex>=0?opts[answerIndex]||'':'';
+   out+=`<div class="result-review-card ${ok?'result-correct':'result-wrong'}" style="margin:12px 0;padding:12px;border:1px solid #cbd5e1;border-radius:12px">
+     ${q.passage?`<div class="mb-2 p-2 rounded bg-slate-50 text-sm text-slate-700"><b>ફકરો:</b> ${fmt(q.passage)}</div>`:''}
+     ${q.image?`<div class="mb-2"><img src="${esc(q.image)}" alt="પ્રશ્નની આકૃતિ" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:8px"></div>`:''}
+     <div class="font-bold text-slate-800 mb-2">પ્રશ્ન ${i+1}. ${fmt(qtext)}</div>
+     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
+       <div>(A) ${fmt(opts[0]??'')}</div><div>(B) ${fmt(opts[1]??'')}</div>
+       <div>(C) ${fmt(opts[2]??'')}</div><div>(D) ${fmt(opts[3]??'')}</div>
+     </div>
+     <div class="mt-3 rounded-lg bg-slate-50 p-2 text-sm">
+       <div>તમારો જવાબ: <b class="${ok?'text-emerald-700':'text-rose-700'}">${esc(user||'જવાબ આપેલ નથી')}</b></div>
+       <div>સાચો જવાબ: <b class="text-emerald-700">${esc(correct||'-')}${correctText?' — '+fmt(correctText):''}</b></div>
+       <div class="mt-1 font-bold ${ok?'text-emerald-700':'text-rose-700'}">${ok?'✓ સાચો જવાબ':'✕ ખોટો જવાબ'}</div>
+     </div>
+     <div class="mt-3 rounded-lg bg-blue-50 border border-blue-200 p-3 text-sm">
+       <b class="text-blue-800">સમજૂતી:</b>
+       <div class="mt-1 text-slate-700" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7">${explanation?fmt(explanation):'આ પ્રશ્ન માટે શિક્ષક દ્વારા અલગથી સમજૂતી ઉમેરવામાં આવી નથી.'}</div>
+     </div>
+   </div>`;
  });
  box.innerHTML=out+'</div>';
 }
@@ -3711,6 +3752,24 @@ function normalizeAnswerForGrading(value, question){
     // Start/restart quiz: questions and A/B/C/D options always use the exact Firebase order.
     async function startFixed(ev){
         if (ev) ev.preventDefault();
+
+        const btn=document.getElementById('startQuizBtn');
+        const originalBtnText=btn?.textContent || 'ટેસ્ટ શરૂ કરો';
+        if(btn?.disabled) return false;
+
+        const setLoading=(on,message)=>{
+            if(btn){
+                btn.disabled=!!on;
+                btn.textContent=on ? (message||'ટેસ્ટ લોડ થઈ રહી છે...') : originalBtnText;
+                btn.classList.toggle('opacity-60',!!on);
+                btn.classList.toggle('cursor-not-allowed',!!on);
+            }
+        };
+        const withTimeout=(promise,label,ms=20000)=>Promise.race([
+            promise,
+            new Promise((_,reject)=>setTimeout(()=>reject(new Error(label+' માટે સમય મર્યાદા પૂરી થઈ.')),ms))
+        ]);
+
         const nameEl=document.getElementById('studentName');
         const stdEl=document.getElementById('studentStd');
         const name=(nameEl?.value||'').trim();
@@ -3719,92 +3778,133 @@ function normalizeAnswerForGrading(value, question){
 
         const u=new URLSearchParams(location.search);
         const k=u.get('t')||u.get('test')||activeTestKey;
-        let test=currentTests?.[k];
-        // The shared student link can open before the Firebase /tests listener finishes.
-        // Read the exact test directly from Firebase in that case.
-        if(!test){
-            try {
-                const snap=await database.ref(`tests/${k}`).once('value');
-                test=snap.val();
-                if(test) currentTests[k]=test;
-            } catch(e){
-                console.error('Student test load error:',e);
-                alert('❌ ટેસ્ટ લોડ થઈ નથી. Internet/Firebase Database Rules ચકાસો.');
-                return false;
-            }
+        if(!k){
+            alert('આ ટેસ્ટની લિંક અધૂરી છે. શિક્ષક પાસેથી નવી ટેસ્ટ લિંક મેળવો.');
+            return false;
         }
-        if(!test || !test.questions){ alert('આ ટેસ્ટમાં પ્રશ્નો નથી.'); return false; }
-
-        const m=test.meta||{};
-        const now=Date.now();
-        if(m.status==='draft'){ alert('આ ટેસ્ટ Draftમાં છે.'); return false; }
-        if(m.startAt && now<m.startAt){ alert('ટેસ્ટ હજુ શરૂ થઈ નથી.'); return false; }
-        if(m.endAt && now>m.endAt){ alert('ટેસ્ટનો સમયગાળો પૂર્ણ થયો છે.'); return false; }
-
-        // One attempt per student + class + test, checked in Firebase (not only this phone).
-        try{
-            const lockSnap=await studentLockRef(k,name,std).once('value');
-            let alreadySubmitted=lockSnap.exists();
-            if(!alreadySubmitted){
-                const legacySnap=await database.ref('submissions').orderByChild('testKey').equalTo(k).once('value');
-                legacySnap.forEach(child=>{
-                    const v=child.val()||{};
-                    if(String(v.studentName||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase() && String(v.std||'')===String(std)) alreadySubmitted=true;
-                });
-            }
-            if(alreadySubmitted){
-                updateRegistrationFixed();
-                alert('આ વિદ્યાર્થી આ ટેસ્ટ એક વખત સબમિટ કરી ચૂક્યો છે. ફરી ટેસ્ટ આપી શકાશે નહીં. નીચે “મારી ઉત્તરવહી જુઓ” માં પરિણામ જોઈ શકો છો.');
-                return false;
-            }
-        }catch(err){
-            console.error('Student attempt lock check failed:',err);
-            alert('ઇન્ટરનેટ કનેક્શન ચકાસી ફરી પ્રયાસ કરો. ટેસ્ટ શરૂ કરતાં પહેલાં વિદ્યાર્થીની અગાઉની સબમિશન ચકાસવી જરૂરી છે.');
+        if(typeof database==='undefined' || !database || typeof database.ref!=='function'){
+            alert('Firebase સાથે જોડાણ થયું નથી. ઇન્ટરનેટ તપાસી પેજ ફરી ખોલો.');
             return false;
         }
 
-        let qs=fixedQuestions(test.questions);
-        if(!qs.length){ alert('આ ટેસ્ટમાં પ્રશ્નો નથી.'); return false; }
-        const invalidAnswerIndex = qs.findIndex(q => !/^[ABCD]$/.test(q.answer));
-        if(invalidAnswerIndex >= 0){ alert(`પ્રશ્ન ${invalidAnswerIndex+1} નો સાચો જવાબ યોગ્ય રીતે સેવ નથી. શિક્ષકને જવાબ સુધારવા કહો.`); return false; }
+        setLoading(true,'ટેસ્ટ તપાસી રહ્યા છીએ...');
+        try{
+            let test=currentTests?.[k];
 
-        // Resume only this student's unfinished test.
-        let old=loadStudentResume(name,k);
-         // IMPORTANT: Never restore a previously saved question list or indexed answers.
-         // Older app versions could have stored randomized questions in localStorage.
-         // Always use the current Firebase test order and start this test with clean answers.
-         if(old){
-             try{localStorage.removeItem(resumeKey(name,k));}catch(e){}
-             old=null;
-         }
+            // Wait for the exact test if the shared link opens before Firebase finishes loading.
+            if(!test){
+                try{
+                    const snap=await withTimeout(database.ref(`tests/${k}`).once('value'),'ટેસ્ટ લોડ');
+                    test=snap.val();
+                    if(test) currentTests[k]=test;
+                }catch(e){
+                    console.error('Student test load error:',e);
+                    const detail=String(e?.message||e);
+                    if(/PERMISSION_DENIED|permission_denied|denied/i.test(detail)){
+                        alert('ટેસ્ટ લોડ કરવાની પરવાનગી મળતી નથી. શિક્ષકે Firebase Database Rules ચકાસવા પડશે.');
+                    }else{
+                        alert('ટેસ્ટ લોડ થઈ નથી. ઇન્ટરનેટ કનેક્શન અથવા Firebase સર્વર ધીમું/બંધ હોઈ શકે છે. ફરી પ્રયાસ કરો.');
+                    }
+                    return false;
+                }
+            }
 
-         const answers={};
+            if(!test || !test.questions){
+                alert('આ ટેસ્ટ Firebaseમાં મળી નથી અથવા તેમાં પ્રશ્નો સેવ નથી. શિક્ષકને ટેસ્ટ ફરી સેવ કરવા કહો.');
+                return false;
+            }
 
-        currentStudentQuizData={
-            testKey:k,
-            studentName:name,
-            std:std,
-            meta:Object.assign({},m),
-            questions:qs,
-            answers:answers,
-            startedAt:old?.startedAt||now
-        };
+            const m=test.meta||{};
+            const now=Date.now();
+            if(m.status==='draft'){ alert('આ ટેસ્ટ Draftમાં છે. શિક્ષકે ટેસ્ટ Active કરવી પડશે.'); return false; }
+            if(m.startAt && now<m.startAt){ alert('ટેસ્ટ હજુ શરૂ થઈ નથી. નક્કી કરેલા સમય પછી પ્રયાસ કરો.'); return false; }
+            if(m.endAt && now>m.endAt){ alert('ટેસ્ટનો સમયગાળો પૂર્ણ થયો છે.'); return false; }
 
-        document.getElementById('studentRegScreen')?.classList.add('hidden');
-        document.getElementById('quizScreen')?.classList.remove('hidden');
-        document.getElementById('quizHeaderTimerBox')?.classList.remove('hidden');
-        const title=document.getElementById('quizTitleDisplay');
-        if(title) title.textContent=m.title||'ઓનલાઇન ટેસ્ટ';
+            // Keep the one-submission protection. If Firebase cannot verify the lock,
+            // do not start the test and risk allowing a duplicate submission.
+            setLoading(true,'પહેલાની સબમિશન તપાસી રહ્યા છીએ...');
+            try{
+                const lockSnap=await withTimeout(studentLockRef(k,name,std).once('value'),'વિદ્યાર્થીની સબમિશન તપાસ');
+                let alreadySubmitted=lockSnap.exists();
 
-        if(typeof window.nav==='function') window.nav();
-        if(typeof window.renderStudentQuizQuestions==='function') window.renderStudentQuizQuestions();
-        else if(typeof renderStudentQuizQuestions==='function') renderStudentQuizQuestions();
+                if(!alreadySubmitted){
+                    const legacySnap=await withTimeout(
+                        database.ref('submissions').orderByChild('testKey').equalTo(k).once('value'),
+                        'જૂની સબમિશન તપાસ'
+                    );
+                    legacySnap.forEach(child=>{
+                        const v=child.val()||{};
+                        if(String(v.studentName||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase()
+                            && String(v.std||'')===String(std)) alreadySubmitted=true;
+                    });
+                }
 
-        const elapsed=Math.floor((now-currentStudentQuizData.startedAt)/1000);
-        const duration=Math.max(1,(Number(m.timeLimit||60)*60)-Math.max(0,elapsed));
-        if(typeof window.startStudentTimer==='function') window.startStudentTimer(duration);
-        saveStudentResume();
-        return false;
+                if(alreadySubmitted){
+                    updateRegistrationFixed();
+                    alert('આ વિદ્યાર્થી આ ટેસ્ટ એક વખત સબમિટ કરી ચૂક્યો છે. ફરી ટેસ્ટ આપી શકાશે નહીં. નીચે “મારી ઉત્તરવહી જુઓ” માં પરિણામ જોઈ શકો છો.');
+                    return false;
+                }
+            }catch(err){
+                console.error('Student attempt lock check failed:',err);
+                const detail=String(err?.message||err);
+                if(/PERMISSION_DENIED|permission_denied|denied/i.test(detail)){
+                    alert('વિદ્યાર્થીની અગાઉની સબમિશન ચકાસી શકાતી નથી. Firebase Database Rulesમાં studentAttemptLocks અને submissions વાંચવાની પરવાનગી તથા submissions માટે testKey index ચકાસવો જરૂરી છે. સુરક્ષા માટે ટેસ્ટ શરૂ કરાઈ નથી.');
+                }else if(/index|orderByChild/i.test(detail)){
+                    alert('Firebaseમાં submissions માટે testKey નો index ઉપલબ્ધ નથી. શિક્ષકે Database Rulesમાં .indexOn: ["testKey"] ઉમેરવો પડશે.');
+                }else{
+                    alert('વિદ્યાર્થીની અગાઉની સબમિશન તપાસવામાં સમય લાગ્યો અથવા કનેક્શન તૂટ્યું. ઇન્ટરનેટ તપાસીને ફરી પ્રયાસ કરો.');
+                }
+                return false;
+            }
+
+            setLoading(true,'પ્રશ્નો તૈયાર કરી રહ્યા છીએ...');
+            let qs=fixedQuestions(test.questions);
+            if(!qs.length){ alert('આ ટેસ્ટમાં પ્રશ્નો નથી.'); return false; }
+
+            const invalidAnswerIndex=qs.findIndex(q=>!/^[ABCD]$/.test(q.answer));
+            if(invalidAnswerIndex>=0){
+                alert(`પ્રશ્ન ${invalidAnswerIndex+1} નો સાચો જવાબ યોગ્ય રીતે સેવ નથી. શિક્ષકને જવાબ સુધારવા કહો.`);
+                return false;
+            }
+
+            // Start with a clean answer set and the exact Firebase question order.
+            const nowStarted=Date.now();
+            try{ localStorage.removeItem(resumeKey(name,k)); }catch(e){}
+            const answers={};
+
+            currentStudentQuizData={
+                testKey:k,
+                studentName:name,
+                std:std,
+                meta:Object.assign({},m),
+                questions:qs,
+                answers:answers,
+                startedAt:nowStarted
+            };
+
+            document.getElementById('studentRegScreen')?.classList.add('hidden');
+            document.getElementById('quizScreen')?.classList.remove('hidden');
+            document.getElementById('quizHeaderTimerBox')?.classList.remove('hidden');
+            const title=document.getElementById('quizTitleDisplay');
+            if(title) title.textContent=m.title||'ઓનલાઇન ટેસ્ટ';
+
+            if(typeof window.nav==='function') window.nav();
+            if(typeof window.renderStudentQuizQuestions==='function') window.renderStudentQuizQuestions();
+            else if(typeof renderStudentQuizQuestions==='function') renderStudentQuizQuestions();
+
+            const duration=Math.max(1,Number(m.timeLimit||60)*60);
+            if(typeof window.startStudentTimer==='function') window.startStudentTimer(duration);
+            saveStudentResume();
+            return false;
+        }catch(err){
+            console.error('Unexpected student test start error:',err);
+            document.getElementById('studentRegScreen')?.classList.remove('hidden');
+            document.getElementById('quizScreen')?.classList.add('hidden');
+            alert('ટેસ્ટ શરૂ કરવામાં તકલીફ આવી. પેજ ફરી લોડ કરીને પ્રયાસ કરો. જો સમસ્યા રહે તો શિક્ષકને જાણ કરો.');
+            return false;
+        }finally{
+            setLoading(false);
+        }
     }
 
     function answerFixed(i,letter){
@@ -3998,7 +4098,7 @@ function normalizeAnswerForGrading(value, question){
                     const v=child.val()||{};
                     if(String(v.studentName||'').trim().toLocaleLowerCase()!==name.toLocaleLowerCase()) return;
                     if(String(v.std||'')!==String(document.getElementById('studentStd')?.value||'')) return;
-                    const questions=Array.isArray(v.questions)?v.questions:[];
+                    const questions=Array.isArray(v.questions)?v.questions:(v.questions&&typeof v.questions==='object'?Object.values(v.questions):[]);
                     const answers=v.answers||{};
                     const total=Number(v.totalQuestions||questions.length||0);
                     const score=Number(v.correctCount??v.score??0);
@@ -4024,8 +4124,9 @@ function normalizeAnswerForGrading(value, question){
                 const lockSnap=await studentLockRef(k,name,document.getElementById('studentStd')?.value||'').once('value');
                 if(lookupSeq!==registrationLookupSeq) return;
                 const locked=lockSnap.val();
-                if(locked && Array.isArray(locked.questions)){
-                    const lockedAttempt={score:Number(locked.correctCount||0),total:Number(locked.totalQuestions||locked.questions.length),percentage:Number(locked.percentage||0),date:locked.timestamp?new Date(locked.timestamp).toISOString():'',timestamp:Number(locked.timestamp||0),studentName:locked.studentName||name,std:locked.std||'',testTitle:locked.testTitle||m.title||'ટેસ્ટ',answers:locked.answers||{},questions:locked.questions,course:locked.course||'',subject:locked.subject||'',testKey:k};
+                if(locked && locked.questions){
+                    const lockedQuestions=Array.isArray(locked.questions)?locked.questions:(typeof locked.questions==='object'?Object.values(locked.questions):[]);
+                    const lockedAttempt={score:Number(locked.correctCount||0),total:Number(locked.totalQuestions||lockedQuestions.length),percentage:Number(locked.percentage||0),date:locked.timestamp?new Date(locked.timestamp).toISOString():'',timestamp:Number(locked.timestamp||0),studentName:locked.studentName||name,std:locked.std||'',testTitle:locked.testTitle||m.title||'ટેસ્ટ',answers:locked.answers||{},questions:lockedQuestions,course:locked.course||'',subject:locked.subject||'',testKey:k};
                     const exists=shownAttempts.some(a=>String(a.timestamp||'')===String(lockedAttempt.timestamp));
                     if(!exists) shownAttempts.push(lockedAttempt);
                 }
@@ -4043,20 +4144,35 @@ function normalizeAnswerForGrading(value, question){
             if(notice) notice.textContent='નીચે દરેક પ્રયાસની સંપૂર્ણ ઉત્તરવહી, સાચા-ખોટા જવાબ અને સમજૂતી જોઈ શકો છો.';
             if(sheet){
                 sheet.innerHTML='';
-                sheet.classList.add('hidden');
+                // Show the complete answer sheet immediately; students should not have to
+                // discover and tap a separate button just to see questions and explanations.
+                sheet.classList.remove('hidden');
                 if(toggleBtn){
                     toggleBtn.classList.remove('hidden');
-                    toggleBtn.textContent='📄 મારી ઉત્તરવહી જુઓ';
-                    toggleBtn.setAttribute('aria-expanded','false');
+                    toggleBtn.textContent='🙈 ઉત્તરવહી છુપાવો';
+                    toggleBtn.setAttribute('aria-expanded','true');
                 }
                 shownAttempts.forEach((attempt,i)=>{
                     const section=document.createElement('section');
                     section.className='mt-4 rounded-xl border border-indigo-200 p-3 bg-white';
                     const rawDate=attempt.date||attempt.timestamp||'';
                     const date=rawDate?new Date(rawDate).toLocaleString('gu-IN'):'તારીખ ઉપલબ્ધ નથી';
-                    section.innerHTML=`<div class="flex flex-wrap items-center justify-between gap-2 mb-2"><h4 class="font-extrabold text-indigo-800">📄 પ્રયાસ ${i+1} ની ઉત્તરવહી</h4><span class="font-bold text-indigo-700">${attempt.score} / ${attempt.total} (${attempt.percentage}%)</span></div><div class="text-xs text-slate-500 mb-2">${date}</div><div class="attempt-answer-sheet-body"></div>`;
+                    section.innerHTML=`<div class="flex flex-wrap items-center justify-between gap-2 mb-2"><h4 class="font-extrabold text-indigo-800">📄 પ્રયાસ ${i+1} ની સંપૂર્ણ ઉત્તરવહી</h4><span class="font-bold text-indigo-700">${attempt.score} / ${attempt.total} (${attempt.percentage}%)</span></div><div class="text-xs text-slate-500 mb-2">${date}</div><div class="attempt-answer-sheet-body"></div>`;
                     sheet.appendChild(section);
-                    if(typeof window.renderLockedAttemptAnswerSheet==='function') window.renderLockedAttemptAnswerSheet(attempt,section.querySelector('.attempt-answer-sheet-body'));
+                    const body=section.querySelector('.attempt-answer-sheet-body');
+                    try{
+                        if(typeof window.renderLockedAttemptAnswerSheet==='function'){
+                            window.renderLockedAttemptAnswerSheet(attempt,body);
+                        }else{
+                            body.innerHTML='<p class="text-sm text-rose-700 font-semibold">ઉત્તરવહી દર્શાવવાનું ફંક્શન લોડ થયું નથી. પેજ ફરી લોડ કરો.</p>';
+                        }
+                    }catch(renderErr){
+                        console.error('Answer sheet render failed:',renderErr);
+                        body.innerHTML='<p class="text-sm text-rose-700 font-semibold">ઉત્તરવહી દર્શાવવામાં ટેકનિકલ ભૂલ આવી. પેજ ફરી લોડ કરો.</p>';
+                    }
+                    if(!attempt.questions || !attempt.questions.length){
+                        body.innerHTML='<p class="text-sm text-rose-700 font-semibold">આ સબમિશનમાં પ્રશ્નોની વિગતો ઉપલબ્ધ નથી. જૂની સબમિશનમાં માત્ર ગુણ સેવ થયા હોય તો સંપૂર્ણ ઉત્તરવહી પાછી મેળવી શકાતી નથી.</p>';
+                    }
                 });
             }
         }else{

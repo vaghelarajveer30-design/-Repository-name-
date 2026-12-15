@@ -559,6 +559,7 @@
                                 <span id="uploadStatus" class="text-[10px] font-bold text-emerald-600 mt-1 block"></span>
                                 <button type="button" onclick="openImageCropEditor()" class="mt-2 bg-amber-500 text-white px-3 py-2 rounded-lg font-bold">✂️ આકૃતિ ક્રોપ / કાપો</button>
                             </div>
+                            <button type="button" onclick="openImageCropEditor()" class="mt-2 w-full bg-amber-500 text-white px-3 py-2 rounded-lg font-bold">✂️ પસંદ કરેલી આકૃતિ ક્રોપ / કાપો</button>
                             <div class="mt-3 p-2 bg-white rounded-lg border">
                                 <div class="font-bold text-slate-700 mb-2">💾 સેવ કરેલી આકૃતિઓ</div>
                                 <div id="savedFigureLibrary" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
@@ -1836,34 +1837,87 @@
         const FIGURE_LIBRARY_KEY = 'nirmala_saved_figure_library_v1';
 
         function handleImageUploadDirect(event) {
-            const file = event.target.files && event.target.files[0];
+            const file = event && event.target && event.target.files && event.target.files[0];
             if (!file) return;
-            if (!/^image\\//i.test(file.type)) { alert('કૃપા કરીને માન્ય ઈમેજ પસંદ કરો.'); return; }
+
+            // કેટલાક Android file pickers PNG/JPG માટે પણ file.type ખાલી આપે છે;
+            // તેથી MIME ખાલી હોય ત્યારે ફાઇલને ખોટી રીતે reject ન કરવી.
+            if (file.type && !/^image\\//i.test(file.type)) {
+                alert('કૃપા કરીને PNG, JPG અથવા WEBP આકૃતિ પસંદ કરો.');
+                event.target.value = '';
+                return;
+            }
+
+            const status = document.getElementById('uploadStatus');
+            const previewBox = document.getElementById('imgPreviewContainer');
+            if (previewBox) previewBox.classList.remove('hidden');
+            if (status) status.textContent = 'આકૃતિ લોડ થઈ રહી છે...';
+
             const reader = new FileReader();
             reader.onload = function(e) {
-                uploadedImageBase64 = String(e.target.result || '');
+                const result = String(e.target && e.target.result || '');
+                if (!result.startsWith('data:image/')) {
+                    if (status) status.textContent = 'આકૃતિ વાંચી શકાઈ નથી. બીજી ફાઇલ પસંદ કરો.';
+                    alert('આકૃતિનું ફોર્મેટ વાંચી શકાયું નથી. PNG અથવા JPG ફાઇલ પસંદ કરો.');
+                    return;
+                }
+                uploadedImageBase64 = result;
                 const preview = document.getElementById('m3ImgPreview');
                 if (preview) preview.src = uploadedImageBase64;
-                document.getElementById('imgPreviewContainer')?.classList.remove('hidden');
-                const status = document.getElementById('uploadStatus');
-                if (status) status.textContent = 'આકૃતિ લોડ થઈ ગઈ. જરૂર હોય તો ક્રોપ કરો.';
+                if (status) status.textContent = 'આકૃતિ લોડ થઈ ગઈ. હવે નીચેનું “આકૃતિ ક્રોપ / કાપો” બટન દબાવો.';
+                // FileReader પૂર્ણ થયા પછી જ crop editor ખોલવો.
                 openImageCropEditor();
             };
-            reader.onerror = () => alert('આકૃતિ વાંચી શકાઈ નથી. ફરી પસંદ કરો.');
-            reader.readAsDataURL(file);
+            reader.onerror = function() {
+                if (status) status.textContent = 'ફાઇલ વાંચવામાં ભૂલ આવી.';
+                alert('આકૃતિ વાંચી શકાઈ નથી. ફરી પસંદ કરો.');
+            };
+            try { reader.readAsDataURL(file); }
+            catch (err) {
+                if (status) status.textContent = 'ફાઇલ ખોલી શકાઈ નથી.';
+                alert('આકૃતિ ખોલવામાં સમસ્યા: ' + (err.message || err));
+            }
         }
 
         function openImageCropEditor() {
-            if (!uploadedImageBase64) { alert('પહેલા આકૃતિ પસંદ કરો.'); return; }
-            const img = new Image();
-            img.onload = function() {
-                figureCropImage = img;
-                resetFigureCrop();
-                document.getElementById('figureCropModal')?.classList.remove('hidden');
-                updateFigureCropPreview();
+            // Android browsers sometimes update the filename field but delay/skip
+            // the onchange FileReader result. Read the selected file directly on click.
+            const input = document.getElementById('m3FileInput');
+            const selectedFile = input && input.files && input.files[0];
+
+            const showCropper = function(dataUrl) {
+                if (!dataUrl || !String(dataUrl).startsWith('data:image/')) {
+                    alert('આકૃતિ વાંચી શકાઈ નથી. ફરી PNG અથવા JPG પસંદ કરો.');
+                    return;
+                }
+                uploadedImageBase64 = String(dataUrl);
+                const img = new Image();
+                img.onload = function() {
+                    figureCropImage = img;
+                    resetFigureCrop();
+                    const modal = document.getElementById('figureCropModal');
+                    if (modal) modal.classList.remove('hidden');
+                    updateFigureCropPreview();
+                };
+                img.onerror = function() { alert('આકૃતિ ખોલી શકાઈ નથી. બીજી ઈમેજ પસંદ કરો.'); };
+                img.src = uploadedImageBase64;
             };
-            img.onerror = () => alert('આકૃતિ ખોલી શકાઈ નથી.');
-            img.src = uploadedImageBase64;
+
+            if (uploadedImageBase64) {
+                showCropper(uploadedImageBase64);
+                return;
+            }
+
+            if (!selectedFile) {
+                alert('પહેલા Choose file દબાવીને આકૃતિ પસંદ કરો.');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(e) { showCropper(e.target && e.target.result); };
+            reader.onerror = function() { alert('પસંદ કરેલી આકૃતિ વાંચી શકાઈ નથી. ફરી પસંદ કરો.'); };
+            try { reader.readAsDataURL(selectedFile); }
+            catch (err) { alert('આકૃતિ વાંચવામાં સમસ્યા આવી: ' + (err.message || err)); }
         }
         function closeImageCropEditor() {
             document.getElementById('figureCropModal')?.classList.add('hidden');

@@ -3814,7 +3814,7 @@ function normalizeAnswerForGrading(value, question){
         });
     }
 
-    // Start/restart quiz: questions and A/B/C/D options always use the exact Firebase order.
+    // Start quiz from the saved local test cache; no network round-trip is required.
     function startFixed(ev){
         if (ev) ev.preventDefault();
 
@@ -3843,6 +3843,8 @@ function normalizeAnswerForGrading(value, question){
             }
 
             const m=test.meta||{};
+            const alreadyDone=getAttempts(name,k).length>0 || readOfflineSubmissions().some(x=>x.testKey===k && String(x.studentName||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase() && String(x.std||'')===String(std));
+            if(alreadyDone){ alert('આ ટેસ્ટ તમે આ મોબાઇલમાં અગાઉ આપી ચૂક્યા છો. ફરી ટેસ્ટ આપી શકાશે નહીં.'); return false; }
             const now=Date.now();
             if(m.status==='draft'){ alert('આ ટેસ્ટ Draftમાં છે. શિક્ષકે ટેસ્ટ Active કરવી પડશે.'); return false; }
             if(m.startAt && now<m.startAt){ alert('ટેસ્ટ હજુ શરૂ થઈ નથી. નક્કી કરેલા સમય પછી પ્રયાસ કરો.'); return false; }
@@ -3859,10 +3861,10 @@ function normalizeAnswerForGrading(value, question){
                 return false;
             }
 
-            // Start with a clean answer set and the exact Firebase question order.
-            const nowStarted=Date.now();
-            try{ localStorage.removeItem(resumeKey(name,k)); }catch(e){}
-            const answers={};
+            // Restore the saved answers and original start time if the page was refreshed.
+            const savedResume=loadStudentResume(name,k);
+            const nowStarted=savedResume?.startedAt || Date.now();
+            const answers=savedResume?.answers && typeof savedResume.answers==='object' ? Object.assign({},savedResume.answers) : {};
 
             currentStudentQuizData={
                 testKey:k,
@@ -3885,7 +3887,8 @@ function normalizeAnswerForGrading(value, question){
             else if(typeof renderStudentQuizQuestions==='function') renderStudentQuizQuestions();
 
             const duration=Math.max(1,Number(m.timeLimit||60)*60);
-            if(typeof window.startStudentTimer==='function') window.startStudentTimer(duration);
+            const remaining=Math.max(1,duration-Math.floor((Date.now()-nowStarted)/1000));
+            if(typeof window.startStudentTimer==='function') window.startStudentTimer(remaining);
             saveStudentResume();
             return false;
         }catch(err){
@@ -3910,6 +3913,62 @@ function normalizeAnswerForGrading(value, question){
     }
 
     let fixedSubmissionInProgress=false;
+    let syncingOfflineResults=false;
+    const OFFLINE_SUBMISSIONS_KEY='nirmala_offline_submissions_v2';
+
+    function readOfflineSubmissions(){
+        try{
+            const v=JSON.parse(localStorage.getItem(OFFLINE_SUBMISSIONS_KEY)||'[]');
+            return Array.isArray(v)?v:[];
+        }catch(e){ return []; }
+    }
+    function saveOfflineSubmissions(items){
+        localStorage.setItem(OFFLINE_SUBMISSIONS_KEY,JSON.stringify(items||[]));
+    }
+    function saveOfflineAttemptLocally(d, record){
+        try{
+            const list=getAttempts(d.studentName,d.testKey);
+            const exists=list.some(x=>String(x.submissionId||'')===String(record.submissionId));
+            if(!exists){ list.push(record); saveAttempts(d.studentName,d.testKey,list); }
+            const device=getDeviceAttempts(d.testKey);
+            if(!device.some(x=>String(x.submissionId||'')===String(record.submissionId))) saveDeviceAttempt(d.testKey,record);
+        }catch(e){ console.warn('Could not save local attempt history:',e); }
+    }
+
+    // Results are kept on this phone first, then synchronized when connectivity returns.
+    async function syncOfflineQuizResults(){
+        if(!navigator.onLine || syncingOfflineResults) return;
+        const items=readOfflineSubmissions();
+        if(!items.length) return;
+        syncingOfflineResults=true;
+        try{
+            for(const item of items){
+                const lockRef=studentLockRef(item.testKey,item.studentName,item.std);
+                const tx=await lockRef.transaction(current=>{
+                    if(current===null) return Object.assign({},item,{lockedAt:Date.now()});
+                    if(current && current.submissionId===item.submissionId) return current;
+                    return;
+                });
+                if(!tx.committed && tx.snapshot?.val()?.submissionId!==item.submissionId){
+                    // A different attempt already owns the server-side lock. Do not overwrite it.
+                    const latest=readOfflineSubmissions().filter(x=>x.submissionId!==item.submissionId);
+                    saveOfflineSubmissions(latest);
+                    continue;
+                }
+                // Deterministic child key makes retries idempotent (no duplicate result rows).
+                await database.ref('submissions').child(item.submissionId).set(item);
+                const latest=readOfflineSubmissions().filter(x=>x.submissionId!==item.submissionId);
+                saveOfflineSubmissions(latest);
+            }
+        }catch(err){
+            console.warn('Offline results remain queued until internet is stable:',err);
+        }finally{
+            syncingOfflineResults=false;
+        }
+    }
+    window.addEventListener('online',syncOfflineQuizResults);
+    document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') syncOfflineQuizResults(); });
+
     async function submitFixed(){
         const d=currentStudentQuizData;
         if(!d || fixedSubmissionInProgress) return;
@@ -3917,114 +3976,66 @@ function normalizeAnswerForGrading(value, question){
         const answers=Object.assign({},d.answers||{});
         const unanswered=[];
         questions.forEach((q,i)=>{ if(!normalizeLetter(answers[i])) unanswered.push(i); });
-        const timeExpired = Number(studentTimeLeft) <= 0;
+        const timeExpired=Number(studentTimeLeft)<=0;
         if(unanswered.length && !timeExpired){
-            if(studentTimerInterval) { clearInterval(studentTimerInterval); studentTimerInterval=null; }
+            if(studentTimerInterval){clearInterval(studentTimerInterval);studentTimerInterval=null;}
             alert('હજી નીચેના પ્રશ્નોના જવાબ બાકી છે: '+unanswered.map(i=>i+1).join(', ')+'. કૃપા કરીને આ પ્રશ્નો પૂર્ણ કરો.');
             const first=unanswered[0];
             const target=document.getElementById('question_'+first)||document.getElementById('q_'+first)||document.getElementById('opt_'+first+'_A');
             target?.scrollIntoView({behavior:'smooth',block:'center'});
             return;
         }
-        if(timeExpired && unanswered.length){
-            alert('સમય પૂર્ણ થયો હોવાથી ટેસ્ટ સબમિટ કરવામાં આવી છે. બાકી પ્રશ્નો: '+unanswered.map(i=>i+1).join(', ')+'.');
-        }
-        if(studentTimerInterval) clearInterval(studentTimerInterval);
+        if(studentTimerInterval){clearInterval(studentTimerInterval);studentTimerInterval=null;}
         fixedSubmissionInProgress=true;
-
         let correct=0;
-        questions.forEach((q,i)=>{
-            if(normalizeAnswerForGrading(answers[i], q)===normalizeAnswerForGrading(q.answer, q)) correct++;
-        });
-
+        questions.forEach((q,i)=>{ if(normalizeAnswerForGrading(answers[i],q)===normalizeAnswerForGrading(q.answer,q)) correct++; });
         const total=questions.length;
         const percentage=total?Math.round(correct/total*100):0;
+        const submissionId='offline_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
         const submissionObj={
-            testKey:d.testKey,
-            testTitle:d.meta?.title||'ટેસ્ટ',
-            studentName:d.studentName,
-            std:d.std,
-            correctCount:correct,
-            totalQuestions:total,
-            percentage:percentage,
-            timestamp:Date.now(),
-            answers:answers,
-            questions:questions,
-            course:d.meta?.course||'',
-            subject:d.meta?.subject||'',
+            submissionId, testKey:d.testKey, testTitle:d.meta?.title||'ટેસ્ટ',
+            studentName:d.studentName, std:d.std, correctCount:correct,
+            totalQuestions:total, percentage, timestamp:Date.now(), answers,
+            questions, course:d.meta?.course||'', subject:d.meta?.subject||'',
             durationSeconds:Math.max(0,Math.floor((Date.now()-(d.startedAt||Date.now()))/1000)),
-            grade:typeof window.EV2?.grade==='function'?window.EV2.grade(percentage):''
+            grade:typeof window.EV2?.grade==='function'?window.EV2.grade(percentage):'',
+            syncStatus:'pending'
         };
-
-        // Atomic Firebase transaction prevents double taps / multiple tabs / other phones
-        // from creating more than one submission for the same student and test.
-        let lockResult;
-        try{
-            lockResult=await studentLockRef(d.testKey,d.studentName,d.std).transaction(current=>{
-                if(current!==null) return;
-                return Object.assign({},submissionObj,{lockedAt:Date.now()});
-            });
-        }catch(err){
-            console.error('Submission lock transaction failed:',err);
-            fixedSubmissionInProgress=false;
-            alert('ટેસ્ટ સબમિટ થઈ નથી. ઇન્ટરનેટ કનેક્શન ચકાસો અને ફરી પ્રયાસ કરો. તમારી પસંદગી હજી આ સ્ક્રીન પર છે.');
-            return;
-        }
-        if(!lockResult.committed){
-            fixedSubmissionInProgress=false;
-            currentStudentQuizData=null;
-            if(studentTimerInterval){clearInterval(studentTimerInterval);studentTimerInterval=null;}
-            alert('આ વિદ્યાર્થીની ટેસ્ટ અગાઉથી સબમિટ થઈ ગઈ છે. ફરી સબમિટ કરી શકાશે નહીં. તમારી ઉત્તરવહી જોવા માટે નામ અને ધોરણ દાખલ કરો.');
-            document.getElementById('quizScreen')?.classList.add('hidden');
-            document.getElementById('quizHeaderTimerBox')?.classList.add('hidden');
-            document.getElementById('studentRegScreen')?.classList.remove('hidden');
-            updateRegistrationFixed();
-            return;
-        }
-        try{
-            await database.ref('submissions').push(submissionObj);
-        }catch(err){
-            // The authoritative locked record remains saved and can be read back by the student.
-            console.error('Submission index write failed; locked copy is retained:',err);
-        }
-
-        // Save student history locally for quick display; Firebase is the durable source.
         const attemptRecord={
-            score:correct,total:total,percentage:percentage,date:new Date().toISOString(),
-            studentName:d.studentName,std:d.std,testTitle:submissionObj.testTitle,
-            answers:answers,questions:questions,course:submissionObj.course,subject:submissionObj.subject,
-            testKey:d.testKey
+            submissionId, score:correct,total,percentage,date:new Date().toISOString(),
+            timestamp:submissionObj.timestamp,studentName:d.studentName,std:d.std,
+            testTitle:submissionObj.testTitle,answers,questions,course:submissionObj.course,
+            subject:submissionObj.subject,testKey:d.testKey
         };
-        const studentAttempts=getAttempts(d.studentName,d.testKey);
-        studentAttempts.push(attemptRecord);
-        saveAttempts(d.studentName,d.testKey,studentAttempts);
-        saveDeviceAttempt(d.testKey,attemptRecord);
-        clearStudentResume(d.studentName,d.testKey);
 
-        // Keep the latest result in the same global result flow.
+        // Save locally before showing the result, so a weak/absent network cannot lose it.
+        try{
+            const pending=readOfflineSubmissions();
+            pending.push(submissionObj);
+            saveOfflineSubmissions(pending);
+            saveOfflineAttemptLocally(d,attemptRecord);
+            clearStudentResume(d.studentName,d.testKey);
+        }catch(storageError){
+            console.error('Local result save failed:',storageError);
+            fixedSubmissionInProgress=false;
+            alert('મોબાઇલમાં પરિણામ સેવ થઈ શક્યું નથી. મોબાઇલની સ્ટોરેજ જગ્યા ખાલી કરીને ફરી પ્રયાસ કરો.');
+            return;
+        }
+
         lastResultSubmission=submissionObj;
-        if(typeof window.showResultsScreen==='function') window.showResultsScreen(submissionObj);
-        else alert(`ટેસ્ટ પૂર્ણ. ગુણ: ${correct}/${total}`);
         currentStudentQuizData=null;
         fixedSubmissionInProgress=false;
+        if(typeof window.showResultsScreen==='function') window.showResultsScreen(submissionObj);
+        else alert(`ટેસ્ટ પૂર્ણ. ગુણ: ${correct}/${total}`);
+        // This runs in the background. The result screen never waits for Firebase.
+        syncOfflineQuizResults();
     }
 
+    // એક જ ક્લિકમાં સબમિટ: કોઈ confirm popup કે અધૂરા જવાબ માટે અટકાવટ નહીં.
+    // ખાલી જવાબો ખોટા ગણાશે અને પરિણામ તરત મોબાઇલમાં સેવ થશે.
     function confirmFixed(){
-        const d=currentStudentQuizData;
-        if(!d) return;
-        const questions=fixedQuestions(d.questions);
-        const answers=d.answers||{};
-        const unanswered=[];
-        questions.forEach((q,i)=>{ if(!normalizeLetter(answers[i])) unanswered.push(i); });
-        if(unanswered.length && Number(studentTimeLeft)>0){
-            alert('ટેસ્ટ સબમિટ કરી શકાતી નથી. નીચેના પ્રશ્નોના જવાબ બાકી છે: '+unanswered.map(i=>i+1).join(', ')+'. હવે સીધા બાકી પ્રશ્નો પર લઈ જઈશું.');
-            const first=unanswered[0];
-            const target=document.getElementById('question_'+first)||document.getElementById('q_'+first)||document.getElementById('opt_'+first+'_A');
-            target?.scrollIntoView({behavior:'smooth',block:'center'});
-            return;
-        }
-        if(Number(studentTimeLeft)<=0){ submitFixed(); return; }
-        if(confirm('શું તમે ખરેખર ટેસ્ટ સબમિટ કરવા માગો છો?')) submitFixed();
+        if(!currentStudentQuizData || fixedSubmissionInProgress) return;
+        submitFixed();
     }
 
     let registrationLookupSeq = 0;

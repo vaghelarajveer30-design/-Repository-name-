@@ -4105,56 +4105,115 @@ function normalizeAnswerForGrading(value, question){
         if(typeof window.updateNav==='function') window.updateNav();
     }
 
+
     let fixedSubmissionInProgress=false;
     let syncingOfflineResults=false;
     const OFFLINE_SUBMISSIONS_KEY='nirmala_offline_submissions_v2';
+    const OFFLINE_DB_NAME='nirmalaQuizOfflineDB';
+    const OFFLINE_DB_STORE='submissions';
 
-    function readOfflineSubmissions(){
-        try{
-            const v=JSON.parse(localStorage.getItem(OFFLINE_SUBMISSIONS_KEY)||'[]');
-            return Array.isArray(v)?v:[];
-        }catch(e){ return []; }
+    // IndexedDB holds full result records (including explanations/figures) without
+    // consuming the much smaller localStorage quota.
+    function openOfflineResultDB(){
+        return new Promise((resolve,reject)=>{
+            if(!('indexedDB' in window)){ reject(new Error('IndexedDB not supported')); return; }
+            const request=indexedDB.open(OFFLINE_DB_NAME,1);
+            request.onupgradeneeded=()=>{
+                const db=request.result;
+                if(!db.objectStoreNames.contains(OFFLINE_DB_STORE)){
+                    db.createObjectStore(OFFLINE_DB_STORE,{keyPath:'submissionId'});
+                }
+            };
+            request.onsuccess=()=>resolve(request.result);
+            request.onerror=()=>reject(request.error||new Error('IndexedDB open failed'));
+        });
     }
-    function saveOfflineSubmissions(items){
-        localStorage.setItem(OFFLINE_SUBMISSIONS_KEY,JSON.stringify(items||[]));
+    async function putOfflineResult(item){
+        const db=await openOfflineResultDB();
+        await new Promise((resolve,reject)=>{
+            const tx=db.transaction(OFFLINE_DB_STORE,'readwrite');
+            tx.objectStore(OFFLINE_DB_STORE).put(item);
+            tx.oncomplete=resolve;
+            tx.onerror=()=>reject(tx.error||new Error('IndexedDB write failed'));
+            tx.onabort=()=>reject(tx.error||new Error('IndexedDB transaction aborted'));
+        });
+        db.close();
     }
-    function saveOfflineAttemptLocally(d, record){
+    async function getOfflineResults(){
+        const db=await openOfflineResultDB();
+        const rows=await new Promise((resolve,reject)=>{
+            const tx=db.transaction(OFFLINE_DB_STORE,'readonly');
+            const req=tx.objectStore(OFFLINE_DB_STORE).getAll();
+            req.onsuccess=()=>resolve(req.result||[]);
+            req.onerror=()=>reject(req.error||new Error('IndexedDB read failed'));
+        });
+        db.close();
+        return rows;
+    }
+    async function deleteOfflineResult(id){
+        const db=await openOfflineResultDB();
+        await new Promise((resolve,reject)=>{
+            const tx=db.transaction(OFFLINE_DB_STORE,'readwrite');
+            tx.objectStore(OFFLINE_DB_STORE).delete(id);
+            tx.oncomplete=resolve;
+            tx.onerror=()=>reject(tx.error||new Error('IndexedDB delete failed'));
+            tx.onabort=()=>reject(tx.error||new Error('IndexedDB delete aborted'));
+        });
+        db.close();
+    }
+    function saveCompactAttemptFallback(record){
+        // A small fallback record only; never block result display because storage is full.
         try{
-            const list=getAttempts(d.studentName,d.testKey);
-            const exists=list.some(x=>String(x.submissionId||'')===String(record.submissionId));
-            if(!exists){ list.push(record); saveAttempts(d.studentName,d.testKey,list); }
-            const device=getDeviceAttempts(d.testKey);
-            if(!device.some(x=>String(x.submissionId||'')===String(record.submissionId))) saveDeviceAttempt(d.testKey,record);
-        }catch(e){ console.warn('Could not save local attempt history:',e); }
+            const key='nirmala_attempt_summary_'+record.testKey;
+            let list=[];
+            try{ list=JSON.parse(localStorage.getItem(key)||'[]'); }catch(e){}
+            if(!Array.isArray(list)) list=[];
+            if(!list.some(x=>x.submissionId===record.submissionId)){
+                list.push({
+                    submissionId:record.submissionId,score:record.correctCount,total:record.totalQuestions,
+                    percentage:record.percentage,date:new Date(record.timestamp).toISOString(),
+                    timestamp:record.timestamp,studentName:record.studentName,std:record.std,
+                    testTitle:record.testTitle,testKey:record.testKey
+                });
+                localStorage.setItem(key,JSON.stringify(list.slice(-10)));
+            }
+        }catch(e){ console.warn('Compact attempt history could not be saved locally:',e); }
     }
 
-    // Results are kept on this phone first, then synchronized when connectivity returns.
     async function syncOfflineQuizResults(){
-        if(!navigator.onLine || syncingOfflineResults) return;
-        const items=readOfflineSubmissions();
-        if(!items.length) return;
+        if(!navigator.onLine || syncingOfflineResults || typeof database==='undefined' || !database.ref) return;
         syncingOfflineResults=true;
         try{
+            const items=await getOfflineResults();
             for(const item of items){
-                const lockRef=studentLockRef(item.testKey,item.studentName,item.std);
-                const tx=await lockRef.transaction(current=>{
-                    if(current===null) return Object.assign({},item,{lockedAt:Date.now()});
-                    if(current && current.submissionId===item.submissionId) return current;
-                    return;
-                });
-                if(!tx.committed && tx.snapshot?.val()?.submissionId!==item.submissionId){
-                    // A different attempt already owns the server-side lock. Do not overwrite it.
-                    const latest=readOfflineSubmissions().filter(x=>x.submissionId!==item.submissionId);
-                    saveOfflineSubmissions(latest);
-                    continue;
+                try{
+                    const lockRef=studentLockRef(item.testKey,item.studentName,item.std);
+                    const tx=await lockRef.transaction(current=>{
+                        if(current===null) return Object.assign({},item,{lockedAt:Date.now()});
+                        if(current && current.submissionId===item.submissionId) return current;
+                        return;
+                    });
+                    if(!tx.committed && tx.snapshot?.val()?.submissionId!==item.submissionId){
+                        // Keep a conflicting record locally for review; do not overwrite another attempt.
+                        continue;
+                    }
+                    await database.ref('submissions').child(item.submissionId).set(item);
+                    await deleteOfflineResult(item.submissionId);
+                }catch(err){
+                    console.warn('Result remains queued for the next connection:',err);
+                    break;
                 }
-                // Deterministic child key makes retries idempotent (no duplicate result rows).
-                await database.ref('submissions').child(item.submissionId).set(item);
-                const latest=readOfflineSubmissions().filter(x=>x.submissionId!==item.submissionId);
-                saveOfflineSubmissions(latest);
             }
         }catch(err){
-            console.warn('Offline results remain queued until internet is stable:',err);
+            console.warn('Offline result storage/sync is unavailable:',err);
+            // Legacy queue fallback is best-effort only.
+            try{
+                const items=JSON.parse(localStorage.getItem(OFFLINE_SUBMISSIONS_KEY)||'[]');
+                for(const item of items){
+                    await database.ref('submissions').child(item.submissionId).set(item);
+                }
+                localStorage.removeItem(OFFLINE_SUBMISSIONS_KEY);
+            }catch(fallbackErr){ console.warn('Legacy local queue unavailable:',fallbackErr); }
         }finally{
             syncingOfflineResults=false;
         }
@@ -4165,67 +4224,70 @@ function normalizeAnswerForGrading(value, question){
     async function submitFixed(){
         const d=currentStudentQuizData;
         if(!d || fixedSubmissionInProgress) return;
+        fixedSubmissionInProgress=true;
         const questions=fixedQuestions(d.questions);
         const answers=Object.assign({},d.answers||{});
-        const unanswered=[];
-        questions.forEach((q,i)=>{ if(!normalizeLetter(answers[i])) unanswered.push(i); });
-        const timeExpired=Number(studentTimeLeft)<=0;
-        if(unanswered.length && !timeExpired){
-            if(studentTimerInterval){clearInterval(studentTimerInterval);studentTimerInterval=null;}
-            alert('હજી નીચેના પ્રશ્નોના જવાબ બાકી છે: '+unanswered.map(i=>i+1).join(', ')+'. કૃપા કરીને આ પ્રશ્નો પૂર્ણ કરો.');
-            const first=unanswered[0];
-            const target=document.getElementById('question_'+first)||document.getElementById('q_'+first)||document.getElementById('opt_'+first+'_A');
-            target?.scrollIntoView({behavior:'smooth',block:'center'});
-            return;
-        }
         if(studentTimerInterval){clearInterval(studentTimerInterval);studentTimerInterval=null;}
-        fixedSubmissionInProgress=true;
+
         let correct=0;
-        questions.forEach((q,i)=>{ if(normalizeAnswerForGrading(answers[i],q)===normalizeAnswerForGrading(q.answer,q)) correct++; });
+        questions.forEach((q,i)=>{
+            if(normalizeAnswerForGrading(answers[i],q)===normalizeAnswerForGrading(q.answer,q)) correct++;
+        });
         const total=questions.length;
         const percentage=total?Math.round(correct/total*100):0;
         const submissionId='offline_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
         const submissionObj={
-            submissionId, testKey:d.testKey, testTitle:d.meta?.title||'ટેસ્ટ',
-            studentName:d.studentName, std:d.std, correctCount:correct,
-            totalQuestions:total, percentage, timestamp:Date.now(), answers,
-            questions, course:d.meta?.course||'', subject:d.meta?.subject||'',
+            submissionId,testKey:d.testKey,testTitle:d.meta?.title||'ટેસ્ટ',
+            studentName:d.studentName,std:d.std,correctCount:correct,
+            totalQuestions:total,percentage,timestamp:Date.now(),answers,
+            questions,course:d.meta?.course||'',subject:d.meta?.subject||'',
             durationSeconds:Math.max(0,Math.floor((Date.now()-(d.startedAt||Date.now()))/1000)),
             grade:typeof window.EV2?.grade==='function'?window.EV2.grade(percentage):'',
             syncStatus:'pending'
         };
         const attemptRecord={
-            submissionId, score:correct,total,percentage,date:new Date().toISOString(),
+            submissionId,score:correct,total,percentage,date:new Date().toISOString(),
             timestamp:submissionObj.timestamp,studentName:d.studentName,std:d.std,
             testTitle:submissionObj.testTitle,answers,questions,course:submissionObj.course,
             subject:submissionObj.subject,testKey:d.testKey
         };
 
-        // Save locally before showing the result, so a weak/absent network cannot lose it.
-        try{
-            const pending=readOfflineSubmissions();
-            pending.push(submissionObj);
-            saveOfflineSubmissions(pending);
-            saveOfflineAttemptLocally(d,attemptRecord);
-            clearStudentResume(d.studentName,d.testKey);
-        }catch(storageError){
-            console.error('Local result save failed:',storageError);
-            fixedSubmissionInProgress=false;
-            alert('મોબાઇલમાં પરિણામ સેવ થઈ શક્યું નથી. મોબાઇલની સ્ટોરેજ જગ્યા ખાલી કરીને ફરી પ્રયાસ કરો.');
-            return;
-        }
-
+        // Critical: show the result immediately. A full localStorage must never block submission.
         lastResultSubmission=submissionObj;
         currentStudentQuizData=null;
-        fixedSubmissionInProgress=false;
+        try{ clearStudentResume(d.studentName,d.testKey); }catch(e){ console.warn('Resume cleanup skipped:',e); }
+        try{ saveOfflineAttemptLocally(d,attemptRecord); }catch(e){ console.warn('Local attempt history skipped:',e); }
+        saveCompactAttemptFallback(submissionObj);
         if(typeof window.showResultsScreen==='function') window.showResultsScreen(submissionObj);
         else alert(`ટેસ્ટ પૂર્ણ. ગુણ: ${correct}/${total}`);
-        // This runs in the background. The result screen never waits for Firebase.
-        syncOfflineQuizResults();
+
+        // Save full answer sheet in IndexedDB in the background, then sync using a stable Firebase key.
+        try{
+            await putOfflineResult(submissionObj);
+            syncOfflineQuizResults();
+        }catch(storageError){
+            console.error('IndexedDB result save failed:',storageError);
+            // If connected, try sending directly even when local device storage is exhausted.
+            if(navigator.onLine && typeof database!=='undefined' && database.ref){
+                try{
+                    await database.ref('submissions').child(submissionId).set(submissionObj);
+                    return;
+                }catch(networkError){
+                    console.error('Direct Firebase submission also failed:',networkError);
+                }
+            }
+            const warning=document.getElementById('resultScreen');
+            if(warning){
+                const note=document.createElement('p');
+                note.className='mt-3 text-sm font-semibold text-amber-700';
+                note.textContent='નોંધ: પરિણામ દેખાઈ રહ્યું છે, પરંતુ ફોનમાં જગ્યા ન હોવાથી ઑફલાઇન નકલ સેવ થઈ શકી નથી. ઇન્ટરનેટ ચાલુ હોય ત્યારે ફરીથી પરિણામ સિંક કરવાનો પ્રયાસ કરો.';
+                warning.appendChild(note);
+            }
+        }finally{
+            fixedSubmissionInProgress=false;
+        }
     }
 
-    // એક જ ક્લિકમાં સબમિટ: કોઈ confirm popup કે અધૂરા જવાબ માટે અટકાવટ નહીં.
-    // ખાલી જવાબો ખોટા ગણાશે અને પરિણામ તરત મોબાઇલમાં સેવ થશે.
     function confirmFixed(){
         if(!currentStudentQuizData || fixedSubmissionInProgress) return;
         submitFixed();

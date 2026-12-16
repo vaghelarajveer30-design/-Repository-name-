@@ -4008,64 +4008,60 @@ function normalizeAnswerForGrading(value, question){
     }
 
     // Start quiz from the saved local test cache; no network round-trip is required.
-    function startFixed(ev){
+    async function startFixed(ev){
         if (ev) ev.preventDefault();
 
         const btn=document.getElementById('startQuizBtn');
-        const originalBtnText=btn?.textContent || 'ટેસ્ટ શરૂ કરો';
         if(btn?.disabled) return false;
 
         const nameEl=document.getElementById('studentName');
         const stdEl=document.getElementById('studentStd');
         const name=(nameEl?.value||'').trim();
         const std=stdEl?.value||'';
-        if(!name){ alert('કૃપા કરીને વિદ્યાર્થીનું નામ લખો.'); return false; }
+        if(!name){ nameEl?.focus(); return false; }
 
         const u=new URLSearchParams(location.search);
         const k=u.get('t')||u.get('test')||activeTestKey;
-        if(!k){
-            alert('આ ટેસ્ટની લિંક અધૂરી છે. શિક્ષક પાસેથી નવી ટેસ્ટ લિંક મેળવો.');
-            return false;
-        }
+        if(!k) return false;
+
+        if(btn){ btn.disabled=true; btn.dataset.originalText=btn.textContent||'ટેસ્ટ શરૂ કરો'; }
+
         try{
-            // ટેસ્ટ પહેલેથી કેશમાં હોય તો Firebaseની રાહ જોયા વગર તરત શરૂ કરો.
-            const test=currentTests?.[k];
-            if(!test || !test.questions){
-                alert('આ ટેસ્ટ આ મોબાઇલમાં હજી લોડ/કેશ થયેલી નથી. પ્રથમ વખત ટેસ્ટ ખોલવા ઇન્ટરનેટ ચાલુ રાખીને પેજ એકવાર લોડ કરો.');
-                return false;
+            // First use the local cache. If absent, fetch this test silently from Firebase.
+            let test=currentTests?.[k];
+            if((!test || !test.questions) && navigator.onLine && typeof database!=='undefined' && database.ref){
+                try{
+                    const snap=await database.ref('tests/'+k).once('value');
+                    test=snap.val();
+                    if(test && test.questions){
+                        currentTests=currentTests||{};
+                        currentTests[k]=test;
+                        saveStudentTestsToCache(currentTests);
+                    }
+                }catch(fetchError){
+                    console.warn('Test fetch is temporarily unavailable:',fetchError);
+                }
             }
+            if(!test || !test.questions) return false;
 
             const m=test.meta||{};
             const alreadyDone=getAttempts(name,k).length>0 || readOfflineSubmissions().some(x=>x.testKey===k && String(x.studentName||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase() && String(x.std||'')===String(std));
-            if(alreadyDone){ alert('આ ટેસ્ટ તમે આ મોબાઇલમાં અગાઉ આપી ચૂક્યા છો. ફરી ટેસ્ટ આપી શકાશે નહીં.'); return false; }
+            if(alreadyDone) return false;
             const now=Date.now();
-            if(m.status==='draft'){ alert('આ ટેસ્ટ Draftમાં છે. શિક્ષકે ટેસ્ટ Active કરવી પડશે.'); return false; }
-            if(m.startAt && now<m.startAt){ alert('ટેસ્ટ હજુ શરૂ થઈ નથી. નક્કી કરેલા સમય પછી પ્રયાસ કરો.'); return false; }
-            if(m.endAt && now>m.endAt){ alert('ટેસ્ટનો સમયગાળો પૂર્ણ થયો છે.'); return false; }
+            if(m.status==='draft' || (m.startAt && now<m.startAt) || (m.endAt && now>m.endAt)) return false;
 
-            // અગાઉની સબમિશન તપાસ માટે Firebaseની રાહ નહીં જોવાય; ટેસ્ટ તરત શરૂ થશે.
-
-            let qs=fixedQuestions(test.questions);
-            if(!qs.length){ alert('આ ટેસ્ટમાં પ્રશ્નો નથી.'); return false; }
-
+            const qs=fixedQuestions(test.questions);
+            if(!qs.length) return false;
             const invalidAnswerIndex=qs.findIndex(q=>!/^[ABCD]$/.test(q.answer));
-            if(invalidAnswerIndex>=0){
-                alert(`પ્રશ્ન ${invalidAnswerIndex+1} નો સાચો જવાબ યોગ્ય રીતે સેવ નથી. શિક્ષકને જવાબ સુધારવા કહો.`);
-                return false;
-            }
+            if(invalidAnswerIndex>=0) return false;
 
-            // Restore the saved answers and original start time if the page was refreshed.
             const savedResume=loadStudentResume(name,k);
             const nowStarted=savedResume?.startedAt || Date.now();
             const answers=savedResume?.answers && typeof savedResume.answers==='object' ? Object.assign({},savedResume.answers) : {};
 
             currentStudentQuizData={
-                testKey:k,
-                studentName:name,
-                std:std,
-                meta:Object.assign({},m),
-                questions:qs,
-                answers:answers,
+                testKey:k, studentName:name, std:std,
+                meta:Object.assign({},m), questions:qs, answers:answers,
                 startedAt:nowStarted
             };
 
@@ -4085,11 +4081,14 @@ function normalizeAnswerForGrading(value, question){
             saveStudentResume();
             return false;
         }catch(err){
-            console.error('Unexpected student test start error:',err);
-            document.getElementById('studentRegScreen')?.classList.remove('hidden');
-            document.getElementById('quizScreen')?.classList.add('hidden');
-            alert('ટેસ્ટ શરૂ કરવામાં તકલીફ આવી. પેજ ફરી લોડ કરીને પ્રયાસ કરો. જો સમસ્યા રહે તો શિક્ષકને જાણ કરો.');
+            console.error('Student test start failed silently:',err);
             return false;
+        }finally{
+            if(btn){
+                btn.disabled=false;
+                btn.textContent=btn.dataset.originalText||'ટેસ્ટ શરૂ કરો';
+                delete btn.dataset.originalText;
+            }
         }
     }
 

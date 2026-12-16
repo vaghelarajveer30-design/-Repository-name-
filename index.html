@@ -4036,7 +4036,9 @@ function normalizeAnswerForGrading(value, question){
                     if(test && test.questions){
                         currentTests=currentTests||{};
                         currentTests[k]=test;
-                        saveStudentTestsToCache(currentTests);
+                        // Cache failure (e.g. phone storage full) must NOT stop the test.
+                        try{ saveStudentTestsToCache(currentTests); }
+                        catch(cacheError){ console.warn('Test cache could not be saved; continuing online:',cacheError); }
                     }
                 }catch(fetchError){
                     console.warn('Test fetch is temporarily unavailable:',fetchError);
@@ -4045,16 +4047,15 @@ function normalizeAnswerForGrading(value, question){
             if(!test || !test.questions) return false;
 
             const m=test.meta||{};
-            const alreadyDone=getAttempts(name,k).length>0 || readOfflineSubmissions().some(x=>x.testKey===k && String(x.studentName||'').trim().toLocaleLowerCase()===name.toLocaleLowerCase() && String(x.std||'')===String(std));
+            // Check only the existing per-student attempt record. Avoid calling an
+            // undefined offline-queue helper, which silently prevented the quiz from opening.
+            const alreadyDone=getAttempts(name,k).length>0;
             if(alreadyDone) return false;
             const now=Date.now();
             if(m.status==='draft' || (m.startAt && now<m.startAt) || (m.endAt && now>m.endAt)) return false;
 
             const qs=fixedQuestions(test.questions);
             if(!qs.length) return false;
-            const invalidAnswerIndex=qs.findIndex(q=>!/^[ABCD]$/.test(q.answer));
-            if(invalidAnswerIndex>=0) return false;
-
             const savedResume=loadStudentResume(name,k);
             const nowStarted=savedResume?.startedAt || Date.now();
             const answers=savedResume?.answers && typeof savedResume.answers==='object' ? Object.assign({},savedResume.answers) : {};

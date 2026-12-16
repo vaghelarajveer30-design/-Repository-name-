@@ -2515,58 +2515,14 @@
         }
 
         function startStudentQuiz(event) {
+            // The registration form calls this function. Route the real button click
+            // to the latest cache/network-safe starter instead of the old cache-only code.
             if (event) event.preventDefault();
-            if (quizStarting) return;
-
-            const name = document.getElementById('studentName').value.trim();
-            const std = document.getElementById('studentStd').value;
-            if (!name) {
-                document.getElementById('studentName').focus();
-                return;
+            if (typeof startFixed === 'function') {
+                startFixed(event);
+                return false;
             }
-
-            const urlParams = new URLSearchParams(window.location.search);
-            const testKeyToLoad = urlParams.get('t') || urlParams.get('test') || activeTestKey;
-            const test = currentTests[testKeyToLoad];
-
-            // કેશમાં ટેસ્ટ હોય તો કોઈ Firebase request/responseની રાહ જોયા વગર તરત શરૂ.
-            if (!test || !test.questions) {
-                alert(navigator.onLine
-                    ? "ટેસ્ટ હજી આ મોબાઇલમાં લોડ થઈ નથી. ઇન્ટરનેટ ચાલુ રાખીને પેજ એકવાર ખોલો, પછી ટેસ્ટ તરત ખુલશે."
-                    : "આ ટેસ્ટ આ મોબાઇલમાં અગાઉ લોડ થયેલી નથી. પ્રથમ વખત ટેસ્ટ ડાઉનલોડ કરવા ઇન્ટરનેટ જરૂરી છે.");
-                return;
-            }
-
-            const questions = Array.isArray(test.questions) ? test.questions : Object.values(test.questions);
-            if (!questions.length) {
-                alert("આ ટેસ્ટમાં હજુ સુધી કોઈ પ્રશ્નો ઉમેરેલા નથી!");
-                return;
-            }
-
-            quizStarting = true;
-            const startBtn = document.getElementById('startQuizBtn');
-            if (startBtn) {
-                startBtn.disabled = true;
-                startBtn.textContent = 'ટેસ્ટ શરૂ થઈ રહી છે...';
-            }
-
-            currentStudentQuizData = {
-                testKey: testKeyToLoad,
-                studentName: name,
-                std: std,
-                meta: test.meta || {},
-                questions: questions,
-                answers: {}
-            };
-
-            document.getElementById('studentRegScreen').classList.add('hidden');
-            document.getElementById('quizScreen').classList.remove('hidden');
-            document.getElementById('quizHeaderTimerBox').classList.remove('hidden');
-            document.getElementById('quizTitleDisplay').textContent = test.meta?.title || 'ઓનલાઇન ટેસ્ટ';
-
-            renderStudentQuizQuestions();
-            startStudentTimer((test.meta?.timeLimit || 60) * 60);
-            quizStarting = false;
+            return false;
         }
 
         function startStudentTimer(duration) {
